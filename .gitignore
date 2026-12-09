@@ -1,0 +1,7 @@
+/spoor
+/dist/
+/bin/
+*.test
+cover.out
+/npm/platforms/*/bin/
+node_modules/

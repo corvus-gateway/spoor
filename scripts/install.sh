@@ -126,7 +126,7 @@ release_file() {
 }
 
 TMP=""
-# shellcheck disable=SC2329 # called by the EXIT trap
+# shellcheck disable=SC2317,SC2329 # called by the EXIT trap
 cleanup() {
     [ -z "$TMP" ] || rm -rf "$TMP"
 }

@@ -31,7 +31,7 @@ go-test:
 	$(GO) test -race ./...
 
 npm-test:
-	node --test npm/test/
+	node --test npm/test/*.test.mjs
 
 lint: fmt vet shellcheck
 

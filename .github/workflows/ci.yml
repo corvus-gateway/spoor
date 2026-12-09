@@ -97,7 +97,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22 }
       - name: Launcher and build.mjs tests
-        run: node --test npm/test/
+        run: node --test npm/test/*.test.mjs
       - run: CGO_ENABLED=0 go build -trimpath -o spoor ./cmd/spoor
       # spoor-cli promises node >= 16 (engines): the launcher must still run there
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0

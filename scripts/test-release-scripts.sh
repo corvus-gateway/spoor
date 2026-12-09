@@ -21,7 +21,7 @@ version=$(sed -n 's/.*"version":"\([^"]*\)".*/\1/p' "$dist/metadata.json" | head
 work=$(mktemp -d)
 srv="$work/srv"
 pid=""
-# shellcheck disable=SC2329 # called by the EXIT trap
+# shellcheck disable=SC2317,SC2329 # called by the EXIT trap
 cleanup() {
     [ -z "$pid" ] || kill "$pid" 2>/dev/null || :
     rm -rf "$work"

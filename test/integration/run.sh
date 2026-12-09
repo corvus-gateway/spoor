@@ -50,10 +50,10 @@ FAILED=0
 say() { printf '%s\n' "$*"; }
 die() { printf 'run.sh: %s\n' "$*" >&2; exit 2; }
 
-# shellcheck disable=SC2329 # called from cleanup (the EXIT trap)
+# shellcheck disable=SC2317,SC2329 # called from cleanup (the EXIT trap)
 ours() { docker ps -aq --filter label=spoor-test=1 --filter "label=spoor-test-run=$RUNID"; }
 
-# shellcheck disable=SC2329 # run by the EXIT trap
+# shellcheck disable=SC2317,SC2329 # run by the EXIT trap
 cleanup() {
 	if [ "${SPOOR_IT_KEEP:-}" != 1 ]; then
 		ours | xargs -r docker rm -f >/dev/null 2>&1 || true
@@ -99,7 +99,7 @@ else
 		(cd "$REPO" && CGO_ENABLED=0 GOOS=linux GOARCH=$ARCH go build -trimpath -ldflags "-s -w -X main.version=it" -o "$BIN" ./cmd/spoor) || die "go build failed"
 	else
 		# shellcheck disable=SC2086
-		docker run --rm --name "spoor-test-it-build-$RUNID" $LABELS -u "$(id -u):$(id -g)" -e HOME=/tmp -e CGO_ENABLED=0 -v "$REPO:/src:ro" -v "$WORK:/out" -w /src golang:1.26 \
+		docker run --rm --name "spoor-test-it-build-$RUNID" $LABELS -u "$(id -u):$(id -g)" -e HOME=/tmp -e CGO_ENABLED=0 -v "$REPO:/src:ro" -v "$WORK:/out" -w /src golang:1.27 \
 			go build -buildvcs=false -trimpath -ldflags "-s -w -X main.version=it" -o /out/spoor ./cmd/spoor || die "go build (container) failed"
 	fi
 fi

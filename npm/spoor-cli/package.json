@@ -1,0 +1,29 @@
+{
+  "name": "spoor-cli",
+  "version": "0.0.0",
+  "description": "Find intrusion traces on a Linux server in one command: sudo npx spoor-cli",
+  "keywords": ["security", "intrusion-detection", "linux", "server", "persistence", "rootkit", "forensics", "mitre-attack"],
+  "homepage": "https://github.com/corvus-gateway/spoor",
+  "bugs": "https://github.com/corvus-gateway/spoor/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/corvus-gateway/spoor.git",
+    "directory": "npm/spoor-cli"
+  },
+  "license": "Apache-2.0",
+  "author": "Corvus Gateway maintainers",
+  "bin": {
+    "spoor": "bin/spoor.js"
+  },
+  "files": [
+    "bin/spoor.js",
+    "NOTICE"
+  ],
+  "engines": {
+    "node": ">=16"
+  },
+  "optionalDependencies": {
+    "@corvus-gateway/spoor-linux-arm64": "0.0.0",
+    "@corvus-gateway/spoor-linux-x64": "0.0.0"
+  }
+}

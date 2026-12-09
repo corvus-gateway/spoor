@@ -1,0 +1,26 @@
+# Developer Certificate of Origin: every commit of a pull request must be signed off
+# (CONTRIBUTING.md, pull_request_template.md). Runs without secrets and with a read-only token.
+name: dco
+on:
+  pull_request:
+permissions:
+  contents: read
+
+jobs:
+  dco:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Signed-off-by on every commit
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        # the script comes from the base branch, so a pull request cannot change its own check
+        run: |
+          git show "$BASE:.github/scripts/dco-check.sh" > "$RUNNER_TEMP/dco-check.sh" 2>/dev/null \
+            || cp .github/scripts/dco-check.sh "$RUNNER_TEMP/dco-check.sh"
+          sh "$RUNNER_TEMP/dco-check.sh" "$BASE..$HEAD"

@@ -1,0 +1,37 @@
+# False-positive and detection tests on clean distribution images: test/integration/run.sh
+# builds spoor, scans a fresh container of the image (a clean server must give no
+# suspicious or malicious findings) and checks that planted traces are found.
+# Weekly as well, because the distribution images change under us.
+name: integration
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "37 5 * * 1"     # Mondays 05:37 UTC: refreshed distribution images
+  workflow_dispatch:
+permissions:
+  contents: read
+
+concurrency:
+  group: integration-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  distro:
+    name: integration (${{ matrix.image }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["debian:12", "ubuntu:24.04", "rockylinux/rockylinux:9", "almalinux:9"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version-file: go.mod }
+      - name: test/integration/run.sh ${{ matrix.image }}
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: test/integration/run.sh "$IMAGE"

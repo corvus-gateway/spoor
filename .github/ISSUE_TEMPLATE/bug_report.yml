@@ -1,0 +1,52 @@
+name: Bug report
+description: spoor crashed, failed to run, or did something unexpected
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time! A short description is fine — we'll ask if we need more.
+        **spoor flagged something normal?** Please use the *False positive* template instead.
+        **Security vulnerability in spoor?** Please don't post it here; use [private reporting](https://github.com/corvus-gateway/spoor/security/advisories/new) instead (see SECURITY.md).
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you run, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: spoor version
+      description: Output of `spoor version`.
+      placeholder: "spoor 0.1.0"
+    validations:
+      required: true
+  - type: input
+    id: distro
+    attributes:
+      label: Distribution and version
+      description: For example from `cat /etc/os-release` (PRETTY_NAME) and `uname -m`.
+      placeholder: "Ubuntu 24.04 LTS, x86_64"
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How do you run spoor?
+      options:
+        - .deb / .rpm package
+        - npx spoor-cli
+        - curl … run.sh | sudo sh
+        - Docker image
+        - Binary from GitHub Releases
+        - Built from source
+  - type: textarea
+    id: logs
+    attributes:
+      label: Output (optional)
+      description: |
+        The command and its output, with `-v` if possible. For the watcher: `journalctl -u spoor --since today`.
+        Remove host names, IP addresses, user names, tokens or anything else you don't want to share.
+      render: text

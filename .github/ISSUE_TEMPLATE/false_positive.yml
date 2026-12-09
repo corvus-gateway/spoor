@@ -1,0 +1,68 @@
+name: spoor flagged something normal (false positive)
+description: A finding on your server turned out to be normal software or configuration
+labels: [false-positive]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks — false positive reports are how spoor gets quieter for everyone.
+        You can hide the finding on your own server right away with `sudo spoor accept <finding ID>`.
+        Please **remove secrets** before posting: tokens, passwords, private keys, internal host names.
+        spoor never prints password hashes or file contents beyond one line of evidence.
+  - type: input
+    id: distro
+    attributes:
+      label: Distribution and version
+      description: PRETTY_NAME from `/etc/os-release`, and `uname -m`.
+      placeholder: "Debian GNU/Linux 12 (bookworm), aarch64"
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: spoor version
+      description: Output of `spoor version`.
+      placeholder: "spoor 0.1.0"
+    validations:
+      required: true
+  - type: input
+    id: check
+    attributes:
+      label: Check ID
+      description: The first part of the finding ID, or the `check` field of the JSON (see `spoor checks`).
+      placeholder: "cron"
+    validations:
+      required: true
+  - type: input
+    id: finding
+    attributes:
+      label: Finding ID
+      description: Shown in brackets in front of the finding, e.g. `[cron-1a2b3c4d]`.
+      placeholder: "cron-1a2b3c4d"
+    validations:
+      required: true
+  - type: textarea
+    id: json
+    attributes:
+      label: The finding as JSON (secrets removed)
+      description: |
+        From `sudo spoor scan --json --check <check ID>`: copy the one entry of `findings` for this ID.
+        Replace user names, host names, IP addresses and tokens with placeholders if you like.
+      render: json
+    validations:
+      required: true
+  - type: textarea
+    id: source
+    attributes:
+      label: What software created it?
+      description: |
+        The package, installer, cloud image, control panel or configuration tool that made this file,
+        process or setting (for example "cloud-init on Oracle Cloud", "Plesk 18", "Ansible role X").
+        A link to its documentation or source helps us recognize it safely.
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything else? (optional)
+      description: How you confirmed it is normal, or how common this setup is.

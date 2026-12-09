@@ -1,0 +1,159 @@
+# Build + tests + dependency vulnerability checks on every push / pull request.
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  go:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version-file: go.mod }
+      - name: gofmt (unformatted files fail the build)
+        run: test -z "$(git ls-files -z '*.go' | xargs -0 gofmt -l | tee /dev/stderr)"
+      - run: go vet ./...
+      - name: Tests (race detector, statement coverage of all Go code)
+        run: go test -race -coverpkg=./... -coverprofile=cover.out ./...
+      - name: Coverage summary
+        run: |
+          total=$(go tool cover -func=cover.out | awk '/^total:/ {sub("%","",$3); print $3}')
+          {
+            echo "### Go statement coverage: ${total}%"
+            echo
+            echo "| Package | Statements | Covered |"
+            echo "|---|---:|---:|"
+            # a block appears once per test binary: it is covered when any of them ran it
+            awk 'NR > 1 { n[$1] = $2; if ($3 > 0) hit[$1] = 1 }
+              END { for (k in n) { f = k; sub(/:.*/, "", f); sub(/\/[^\/]*$/, "", f); tot[f] += n[k]; if (hit[k]) cov[f] += n[k] }
+                    for (f in tot) printf "| %s | %d | %.1f%% |\n", f, tot[f], 100 * cov[f] / tot[f] }' cover.out | sort
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: govulncheck (reachable Go vulnerabilities fail the build)
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+
+  # The static release binaries for both architectures; each runs natively on its own runner.
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version-file: go.mod }
+      - name: Static build (linux/${{ matrix.arch }})
+        env: { CGO_ENABLED: "0", GOOS: linux, GOARCH: "${{ matrix.arch }}" }
+        run: go build -trimpath -ldflags "-s -w -X main.version=0.0.0-ci.${GITHUB_SHA::7}" -o spoor ./cmd/spoor
+      - name: The binary is static and runs
+        run: |
+          file spoor | tee /dev/stderr | grep -q "statically linked"
+          ./spoor version
+          ./spoor checks
+      - name: Scan the runner (as root; any result is fine, exit 3 = spoor failed)
+        run: |
+          set +e
+          # shellcheck disable=SC2024 # the output file belongs to the runner user on purpose
+          sudo ./spoor scan --json --no-save > scan.json
+          rc=$?
+          echo "exit code $rc"
+          test "$rc" -lt 3
+          jq -r '"\(.counts)"' scan.json
+
+  shellcheck:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: shellcheck (POSIX sh)
+        run: |
+          shellcheck --version
+          shellcheck -s sh scripts/*.sh packaging/*.sh .github/scripts/*.sh
+
+  npm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version-file: go.mod }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - name: Launcher and build.mjs tests
+        run: node --test npm/test/
+      - run: CGO_ENABLED=0 go build -trimpath -o spoor ./cmd/spoor
+      # spoor-cli promises node >= 16 (engines): the launcher must still run there
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 16 }
+      - name: Launcher on Node 16
+        run: |
+          node --version
+          SPOOR_BINARY_PATH="$PWD/spoor" node npm/spoor-cli/bin/spoor.js version
+          set +e
+          SPOOR_BINARY_PATH=/bin/false node npm/spoor-cli/bin/spoor.js version
+          test $? -eq 1
+
+  # GoReleaser snapshot (archives, .deb, .rpm, SBOMs; nothing signed or published), then the
+  # npm packages built from it installed with npm, and scripts/run.sh + install.sh run against
+  # it as a fake release in debian, ubuntu, rocky and alma containers.
+  packages:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version-file: go.mod }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+      - name: goreleaser check
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with: { version: v2.20.5, args: check }
+      - name: GoReleaser snapshot
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with: { version: v2.20.5, args: release --snapshot --clean --skip=sign,publish }
+      - name: Packages install and run (debian:12 .deb, rockylinux:9 .rpm)
+        run: |
+          docker run --rm -v "$PWD/dist:/d:ro" debian:12 sh -c 'dpkg -i /d/spoor_*_amd64.deb && spoor version && spoor checks >/dev/null && dpkg --purge spoor'
+          docker run --rm -v "$PWD/dist:/d:ro" rockylinux/rockylinux:9 sh -c 'rpm -i /d/spoor-*.x86_64.rpm && spoor version && spoor checks >/dev/null && rpm -e spoor'
+      - name: npm packages (build, pack, install, run)
+        run: |
+          node npm/build.mjs --dist dist
+          mkdir -p "$RUNNER_TEMP/tgz" "$RUNNER_TEMP/app"
+          for d in spoor-linux-x64 spoor-linux-arm64 spoor-cli; do
+            (cd "dist/npm/$d" && npm pack --pack-destination "$RUNNER_TEMP/tgz")
+          done
+          cd "$RUNNER_TEMP/app"
+          npm init -y > /dev/null
+          npm install --no-audit --no-fund "$RUNNER_TEMP"/tgz/spoor-cli-*.tgz "$RUNNER_TEMP"/tgz/corvus-gateway-spoor-linux-x64-*.tgz
+          npx --no-install spoor version
+          npx --no-install spoor checks > /dev/null
+      - name: scripts/run.sh and install.sh against the snapshot as a fake release
+        run: scripts/test-release-scripts.sh dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: snapshot
+          path: |
+            dist/*.tar.gz
+            dist/*.deb
+            dist/*.rpm
+            dist/checksums.txt
+          retention-days: 7

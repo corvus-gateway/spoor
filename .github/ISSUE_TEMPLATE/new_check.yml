@@ -1,0 +1,43 @@
+name: New check
+description: Propose a place where intruders leave traces that spoor should look at
+labels: [new-check]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        spoor's goal is few, explainable findings that a non-expert can act on. The best proposals
+        say where the traces live and, just as important, which normal software leaves the same traces.
+  - type: textarea
+    id: technique
+    attributes:
+      label: Technique
+      description: What does the intruder do, and why (persistence, privilege escalation, hiding, …)?
+    validations:
+      required: true
+  - type: input
+    id: attack
+    attributes:
+      label: MITRE ATT&CK ID
+      description: The technique or sub-technique, see https://attack.mitre.org/matrices/enterprise/linux/
+      placeholder: "T1053.003"
+    validations:
+      required: true
+  - type: textarea
+    id: where
+    attributes:
+      label: Where the traces live
+      description: Files, directories, process attributes or kernel state, per distribution if they differ, and what a malicious entry looks like.
+    validations:
+      required: true
+  - type: textarea
+    id: benign
+    attributes:
+      label: Benign cases
+      description: Which normal packages, cloud images or tools create the same kind of entry, and how spoor could tell them apart (package database, owner, content).
+    validations:
+      required: true
+  - type: textarea
+    id: references
+    attributes:
+      label: References (optional)
+      description: Incident reports, malware analyses, tools such as PANIX that plant this trace for testing.

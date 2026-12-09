@@ -1,0 +1,14 @@
+# Only the Go sources are needed to build the image.
+.git
+.github
+dist
+bin
+npm
+node_modules
+docs
+test
+*.test
+cover.out
+/spoor
+Dockerfile
+.dockerignore

@@ -1,0 +1,23 @@
+# Keep dependencies, actions and base images patched (weekly PRs).
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule: { interval: weekly }
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    groups:
+      actions:
+        patterns: ["*"]
+        update-types: [minor, patch]
+  # The launcher has no third-party dependencies; its only dependencies are spoor's own
+  # platform packages, which npm/build.mjs pins to the release version.
+  - package-ecosystem: npm
+    directory: /npm/spoor-cli
+    schedule: { interval: weekly }
+    ignore:
+      - dependency-name: "@corvus-gateway/*"
+  - package-ecosystem: docker          # golang and distroless base images (pinned by digest)
+    directory: /
+    schedule: { interval: weekly }

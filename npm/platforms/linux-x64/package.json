@@ -1,0 +1,24 @@
+{
+  "name": "@corvus-gateway/spoor-linux-x64",
+  "version": "0.0.0",
+  "description": "The spoor binary for Linux x86-64. Install spoor-cli instead: sudo npx spoor-cli",
+  "homepage": "https://github.com/corvus-gateway/spoor",
+  "bugs": "https://github.com/corvus-gateway/spoor/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/corvus-gateway/spoor.git",
+    "directory": "npm/platforms/linux-x64"
+  },
+  "license": "Apache-2.0",
+  "author": "Corvus Gateway maintainers",
+  "os": ["linux"],
+  "cpu": ["x64"],
+  "files": [
+    "bin/spoor",
+    "NOTICE"
+  ],
+  "preferUnplugged": true,
+  "engines": {
+    "node": ">=16"
+  }
+}

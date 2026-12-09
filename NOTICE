@@ -1,0 +1,7 @@
+spoor
+Copyright 2026 Jikwang Moon
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+The built-in indicator lists in ioc/data/ name their sources and licenses
+in each file's header.

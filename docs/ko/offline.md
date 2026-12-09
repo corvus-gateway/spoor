@@ -1,0 +1,121 @@
+# 오프라인 모드: 디스크, 스냅숏, 컨테이너 호스트 점검
+
+[English](../offline.md) · **한국어**
+
+서버에서 도는 프로그램은 커널이 보여 주는 것만 볼 수 있습니다. 침입자가 커널을 장악했다면(커널
+루트킷), 그 서버의 모든 도구는 spoor를 포함해 속을 수 있습니다. 이럴 때는 서버의 디스크를
+**다른** 컴퓨터에서 살펴보세요. spoor는 이것을 오프라인 모드라고 부릅니다.
+
+```sh
+sudo spoor scan --root /mnt/suspect
+```
+
+`--root DIR`은 `DIR`에 마운트된 파일 시스템을 `/`인 것처럼 읽게 합니다. 출력의 모든 경로는
+점검 대상 시스템 기준입니다(`/mnt/suspect/etc/passwd`가 아니라 `/etc/passwd`). 디스크 안의
+심볼릭 링크는 `DIR` 안에서 풀리므로, 디스크에 심어 둔 링크로 점검하는 컴퓨터의 파일을 읽게 만들
+수 없습니다.
+
+spoor는 점검하는 디스크에 쓰지 않습니다. 그래도 읽기 전용으로 마운트하세요.
+
+## 오프라인에서 되는 것
+
+| 동작함 | 건너뜀 |
+| --- | --- |
+| 계정, cron, systemd 유닛, init 스크립트, 셸 시작 파일, 사용자 자동 시작, SSH 키와 설정, sudoers, PAM, 프리로드, 커널 모듈의 설정 부분, 패키지 파일 해시, 패키지에 속하지 않은 프로그램, SUID 파일, 웹셸, 알려진 악성코드 해시(22개 중 17개 검사) | 실행 중인 시스템이 필요한 검사: 숨은 프로세스, 지워진 실행 파일, 프로세스 위치, 열린 포트, 외부 연결(그리고 커널 모듈 중 로드된 모듈 부분) |
+
+건너뛴 검사는 `-v`로 볼 수 있고, `--json`에서는 `"status": "skipped"`로 나옵니다.
+
+알아 둘 것:
+
+- 점검 대상 디스크의 패키지 DB(dpkg 또는 rpm)를 쓰므로, 패키지 파일 해시는 그 시스템의 패키지가
+  설치한 것과 비교합니다.
+- 지표 목록은 spoor에 들어 있는 목록과, spoor를 실행하는 컴퓨터의 `/etc/spoor/ioc.d/`입니다.
+- spoor를 실행하는 컴퓨터의 기준값이 적용됩니다(보통은 없음). 아무것도 숨기지 않으려면
+  `--no-baseline`을 쓰세요.
+- 오프라인 결과는 `spoor accept`용으로 저장하지 않습니다.
+- 서버에서 쓰던 것과 같거나 더 새 버전의 spoor를 쓰세요.
+
+## 디스크나 스냅숏을 점검하는 순서
+
+1. **그 서버를 더는 믿지 마세요.** 가능하면 서버를 끄는 대신 디스크 스냅숏을 뜨세요(클라우드
+   콘솔, LVM, 하이퍼바이저). 재부팅으로 디스크가 바뀌지 않게 하기 위해서입니다. 다른 곳에서도
+   쓰는 비밀번호로 그 서버에 로그인하지 마세요.
+2. **스냅숏이나 디스크를 믿을 수 있는 도우미 컴퓨터에 붙이세요**(새로 만든 VM이 가장
+   좋습니다). 클라우드라면 스냅숏으로 볼륨을 만들어 도우미 VM에 연결합니다.
+3. **파티션을 찾아 읽기 전용으로 마운트하세요.**
+
+   ```sh
+   lsblk -f                                         # 루트 파티션 찾기, 예: /dev/sdb1
+   sudo mkdir -p /mnt/suspect
+   sudo mount -o ro,noload /dev/sdb1 /mnt/suspect   # ext4 (noload: 저널을 재생하지 않음)
+   # XFS (Rocky, Alma):  sudo mount -o ro,norecovery,nouuid /dev/sdb1 /mnt/suspect
+   ```
+
+   서버에서 `/var`나 `/home`이 별도 파티션이면 `/mnt/suspect/var`, `/mnt/suspect/home`에도
+   (읽기 전용으로) 마운트하세요. LVM 볼륨은 `sudo vgchange -ay` 뒤에 나타나며, 논리 볼륨
+   (`/dev/<vg>/<lv>`)을 마운트합니다.
+
+4. **점검:**
+
+   ```sh
+   sudo spoor scan --root /mnt/suspect --no-baseline
+   sudo spoor scan --root /mnt/suspect --no-baseline --json > suspect.json
+   ```
+
+5. **마운트 해제:** `sudo umount /mnt/suspect`.
+
+디스크 이미지 파일(`.img`, `.raw`)은 `sudo losetup -r -P -f --show disk.img`로 붙인 뒤, 출력된
+`/dev/loopNpM` 파티션을 마운트하면 됩니다. 다른 형식(qcow2, vmdk)은 먼저
+`qemu-img convert -O raw`로 바꾸세요.
+
+## 실행 중인 서버의 LVM 스냅숏
+
+커널을 의심하는 것이 아니라 일관된 사본만 원한다면, 서버에서 바로 LVM 스냅숏을 뜨는 것이
+빠릅니다(볼륨 그룹에 빈 공간이 필요합니다).
+
+```sh
+sudo lvcreate -s -n spoor-snap -L 2G /dev/<vg>/<root-lv>
+sudo mkdir -p /mnt/snap && sudo mount -o ro,noload /dev/<vg>/spoor-snap /mnt/snap   # ext4
+sudo spoor scan --root /mnt/snap
+sudo umount /mnt/snap && sudo lvremove -y /dev/<vg>/spoor-snap
+```
+
+이 방법은 커널 루트킷을 막아 주지 **않습니다**. 같은 커널이 스냅숏을 읽기 때문입니다.
+
+## `--proc`과 프로세스
+
+`--root`가 `/`가 아니면 spoor는 프로세스를 읽지 않습니다. 도우미 컴퓨터의 프로세스는 그
+디스크와 아무 관계가 없기 때문입니다. `--proc DIR`은 프로세스를 읽을 procfs를 지정하고,
+`--proc -`는 프로세스 검사를 명시적으로 끕니다(실행 중인 시스템에서도).
+
+`--proc`은 procfs가 루트와 같은 실행 중인 시스템의 것일 때만 쓰세요. 흔한 경우는 아래의
+컨테이너 하나뿐입니다.
+
+## Docker: 컨테이너에서 호스트 점검
+
+```sh
+docker run --rm --pid=host -v /:/host:ro ghcr.io/corvus-gateway/spoor
+```
+
+이미지의 기본 명령은 `scan --root /host --proc /proc`입니다. `-v /:/host:ro`는 호스트 파일
+시스템을 읽기 전용으로 마운트하고, `--pid=host`는 컨테이너의 `/proc`이 호스트의 프로세스를
+보여 주게 하므로 22개 검사가 모두 돕니다. `--pid=host` 없이 쓰려면 프로세스 검사를 건너뛰세요.
+
+```sh
+docker run --rm -v /:/host:ro ghcr.io/corvus-gateway/spoor scan --root /host --proc -
+docker run --rm --pid=host -v /:/host:ro ghcr.io/corvus-gateway/spoor scan --root /host --proc /proc --json
+```
+
+`/etc/shadow`, 홈 디렉터리, `/proc/<pid>/exe`를 읽어야 하므로 컨테이너는 root로 돕니다. 추가
+capability는 받지 않고, 마운트는 읽기 전용입니다. 커널 루트킷이라는 의미에서의 오프라인 점검은
+아닙니다. 호스트와 같은 커널에서 돌기 때문입니다.
+
+이미지는 점검만 합니다. 백그라운드 감시(`spoor enable`)는 호스트에 spoor를 설치해야 합니다.
+Docker로 디스크 이미지를 점검하려면 먼저 도우미 컴퓨터에 디스크를 마운트하고 그 디렉터리를
+`/host`로 넘기세요.
+
+## 서버의 컨테이너
+
+0.x에서 spoor는 컨테이너를 호스트 쪽에서만 봅니다. 컨테이너의 프로세스와 네트워크 연결은 다른
+프로세스처럼 보지만, 컨테이너 이미지의 파일(`/var/lib/docker`, `/var/lib/containers` 등 아래)은
+검사하지 않습니다.

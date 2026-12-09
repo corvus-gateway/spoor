@@ -1,0 +1,10 @@
+/lib64/security/pam_selinux_permit.so pam_sepermit.so
+/lib64/security/pam_unix_acct.so pam_unix.so
+/lib64/security/pam_unix_auth.so pam_unix.so
+/lib64/security/pam_unix_passwd.so pam_unix.so
+/lib64/security/pam_unix_session.so pam_unix.so
+/usr/lib64/security/pam_selinux_permit.so pam_sepermit.so
+/usr/lib64/security/pam_unix_acct.so pam_unix.so
+/usr/lib64/security/pam_unix_auth.so pam_unix.so
+/usr/lib64/security/pam_unix_passwd.so pam_unix.so
+/usr/lib64/security/pam_unix_session.so pam_unix.so

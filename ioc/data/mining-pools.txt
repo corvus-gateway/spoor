@@ -1,0 +1,46 @@
+# Public cryptocurrency mining pool domains (Monero and other coins).
+# Source: compiled by the spoor maintainers from public pool documentation;
+# facts, no license restrictions.
+# Format: one domain per line; subdomains match too (pool.supportxmr.com
+# matches supportxmr.com). Only domains that exist solely to serve mining
+# pools (or miner donation pools) are listed, so a match is meaningful.
+# spoor never resolves these names: looking them up would itself trigger
+# abuse alerts at some hosting providers.
+#
+# Monero (XMR) pools, the usual target of server-side miners
+supportxmr.com
+moneroocean.stream
+c3pool.com
+hashvault.pro
+minexmr.com
+xmrpool.eu
+monerohash.com
+minergate.com
+skypool.org
+dwarfpool.com
+crypto-pool.fr
+p2pool.io
+# xmrig's built-in donation pool
+donate.v2.xmrig.com
+donate.ssl.xmrig.com
+# Multi-coin pools
+nanopool.org
+2miners.com
+herominers.com
+f2pool.com
+kryptex.network
+unmineable.com
+ethermine.org
+nicehash.com
+flexpool.io
+woolypooly.com
+zergpool.com
+zpool.ca
+prohashing.com
+miningpoolhub.com
+mining-dutch.nl
+antpool.com
+poolin.com
+slushpool.com
+bsod.pw
+rplant.xyz

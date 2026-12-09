@@ -1,0 +1,10 @@
+# spoor self-test indicator. NOT malware.
+# Source: the spoor maintainers; no license restrictions.
+# This is the SHA-256 of the 67-byte ASCII text
+#   "spoor-selftest: harmless file used to test known-malware detection\n"
+# Create it to check that known-malware detection works end to end:
+#   printf 'spoor-selftest: harmless file used to test known-malware detection\n' > /tmp/spoor-selftest
+#   chmod +x /tmp/spoor-selftest
+#   spoor scan --check known-malware
+# Format: <sha256>\t<family>
+3fdbb6b76303105ec4651b509559b481e273a78d2587a01220460b436b5279d4	spoor self-test (harmless)

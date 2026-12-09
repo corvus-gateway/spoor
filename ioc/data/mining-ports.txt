@@ -1,0 +1,20 @@
+# TCP ports strongly associated with stratum mining pool connections.
+# Source: compiled by the spoor maintainers from public pool documentation;
+# facts, no license restrictions.
+# Format: <port>\t<label>
+# Ports that are also common for ordinary services are deliberately left
+# out, even when pools use them: 80, 443, 8080, 8888, 9000, 9999, and also
+# 5555 (Android debug bridge, many app servers) and 7777 (game servers,
+# Oracle HTTP Server). The listed ports still have rare legitimate uses, so
+# a connection to one of them alone is only graded "review" by spoor.
+# Ports inside the usual local port range (32768-60999) are left out too:
+# client source ports there would look like connections to a mining port.
+3333	stratum mining port (many pools)
+4444	stratum mining port (also Metasploit's default listener)
+10128	stratum mining port (MoneroOcean)
+13333	stratum mining port (C3Pool)
+14433	stratum mining port over TLS (nanopool)
+14444	stratum mining port (nanopool, MineXMR)
+15555	stratum mining port (C3Pool)
+17777	stratum mining port (C3Pool)
+20128	stratum mining port over TLS (MoneroOcean)

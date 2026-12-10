@@ -74,7 +74,7 @@ func Text(w io.Writer, r *scan.Result, o TextOptions) error {
 	order := []check.Severity{check.Malicious, check.Suspicious, check.Review, check.Info}
 	for _, s := range order {
 		n := r.Counts[s.String()]
-		label := fmt.Sprintf("  %-16s %3d", L(s.String()), n)
+		label := fmt.Sprintf("  %s %3d", pad(L(s.String()), 16), n)
 		if n > 0 && s != check.Info {
 			label = c(sevColor(s)+bold, label)
 		}
@@ -96,16 +96,20 @@ func Text(w io.Writer, r *scan.Result, o TextOptions) error {
 			continue
 		}
 		b.WriteString(c(sevColor(s)+bold, strings.ToUpper(L(s.String()))) + "\n")
+		lw := 0
+		for _, k := range []string{"why", "check", "normal"} {
+			lw = max(lw, width(L(k)+":"))
+		}
 		for _, f := range group {
 			fmt.Fprintf(&b, "  %s %s  %s\n", c(dim, "["+f.ID+"]"), f.Title, c(dim, strings.Join(f.Attack, ",")))
 			if f.Reason != "" {
-				fmt.Fprintf(&b, "      %-9s %s\n", L("why")+":", f.Reason)
+				fmt.Fprintf(&b, "      %s %s\n", pad(L("why")+":", lw), f.Reason)
 			}
 			if f.Verify != "" {
-				fmt.Fprintf(&b, "      %-9s %s\n", L("check")+":", c(cyan, f.Verify))
+				fmt.Fprintf(&b, "      %s %s\n", pad(L("check")+":", lw), c(cyan, f.Verify))
 			}
 			if f.Benign != "" {
-				fmt.Fprintf(&b, "      %-9s %s\n", L("normal")+":", c(dim, f.Benign))
+				fmt.Fprintf(&b, "      %s %s\n", pad(L("normal")+":", lw), c(dim, f.Benign))
 			}
 		}
 		b.WriteString("\n")
@@ -185,4 +189,35 @@ func JSON(w io.Writer, r *scan.Result) error {
 func IsTerminal(f *os.File) bool {
 	st, err := f.Stat()
 	return err == nil && st.Mode()&os.ModeCharDevice != 0
+}
+
+// width returns the terminal display width of s: East Asian wide
+// characters (Hangul, CJK) take two columns.
+func width(s string) int {
+	w := 0
+	for _, r := range s {
+		w++
+		if wide(r) {
+			w++
+		}
+	}
+	return w
+}
+
+func wide(r rune) bool {
+	return r >= 0x1100 && r <= 0x115F ||
+		r >= 0x2E80 && r <= 0xA4CF ||
+		r >= 0xAC00 && r <= 0xD7A3 ||
+		r >= 0xF900 && r <= 0xFAFF ||
+		r >= 0xFE30 && r <= 0xFE4F ||
+		r >= 0xFF00 && r <= 0xFF60 ||
+		r >= 0xFFE0 && r <= 0xFFE6
+}
+
+// pad right-pads s with spaces to display width n.
+func pad(s string, n int) string {
+	if w := width(s); w < n {
+		return s + strings.Repeat(" ", n-w)
+	}
+	return s
 }

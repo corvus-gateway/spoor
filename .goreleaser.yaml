@@ -42,6 +42,7 @@ archives:
     files:
       - LICENSE*
       - README*
+      - docs/readme/README_ko.md
       - NOTICE*
 
 checksum:

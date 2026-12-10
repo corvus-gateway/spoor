@@ -109,3 +109,20 @@ func TestJSONAndSARIF(t *testing.T) {
 		}
 	}
 }
+
+func TestPadDisplayWidth(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		n    int
+		want string
+	}{
+		{"why:", 6, "why:  "},
+		{"이유:", 6, "이유: "},
+		{"확인 필요", 12, "확인 필요   "},
+		{"toolong", 3, "toolong"},
+	} {
+		if got := pad(tc.in, tc.n); got != tc.want {
+			t.Errorf("pad(%q, %d) = %q, want %q", tc.in, tc.n, got, tc.want)
+		}
+	}
+}

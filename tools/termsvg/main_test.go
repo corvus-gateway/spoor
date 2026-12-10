@@ -1,0 +1,85 @@
+package main
+
+import (
+	"encoding/xml"
+	"io"
+	"strings"
+	"testing"
+)
+
+func TestParseColors(t *testing.T) {
+	lines := parse("\x1b[31m\x1b[1mSUSPICIOUS\x1b[0m ok\r\n\x1b[2mdim\x1b[0m")
+	if len(lines) != 2 {
+		t.Fatalf("lines = %d, want 2", len(lines))
+	}
+	if c := lines[0][0]; c.r != 'S' || c.s.fg != 1 || !c.s.bold {
+		t.Errorf("first cell = %+v", c)
+	}
+	if c := lines[0][len(lines[0])-1]; c.r != 'k' || c.s != (style{fg: -1}) {
+		t.Errorf("last cell = %+v", c)
+	}
+	if !lines[1][0].s.dim {
+		t.Errorf("dim not set: %+v", lines[1][0])
+	}
+}
+
+func TestWideRunes(t *testing.T) {
+	l := parse("의심 a")[0]
+	if w := l.width(); w != 6 {
+		t.Errorf("width = %d, want 6", w)
+	}
+}
+
+func TestWrapHangingIndent(t *testing.T) {
+	in := parse("      why:      one two three four five six seven eight nine ten")
+	out := wrap(in, 40)
+	if len(out) < 2 {
+		t.Fatalf("not wrapped: %d lines", len(out))
+	}
+	for _, l := range out {
+		if l.width() > 40 {
+			t.Errorf("line too wide: %d", l.width())
+		}
+	}
+	if got := hangIndent(in[0]); got != 16 {
+		t.Errorf("hang indent = %d, want 16", got)
+	}
+	cont := out[1]
+	for k := 0; k < 16; k++ {
+		if cont[k].r != ' ' {
+			t.Fatalf("continuation not indented: %q", string(runes(cont)))
+		}
+	}
+}
+
+func TestWrapLongWord(t *testing.T) {
+	out := wrap(parse(strings.Repeat("x", 25)), 10)
+	if len(out) != 3 {
+		t.Errorf("lines = %d, want 3", len(out))
+	}
+}
+
+func TestRenderIsWellFormedXML(t *testing.T) {
+	svg := render(parse("a <b> & \"c\" 'd' \x1b[36mawk '$3 == 0' /etc/passwd\x1b[0m\n정상인 경우: x"), `t<i>&"`, 14)
+	d := xml.NewDecoder(strings.NewReader(svg))
+	for {
+		_, err := d.Token()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatalf("invalid XML: %v\n%s", err, svg)
+		}
+	}
+	if !strings.Contains(svg, "&lt;b&gt; &amp; &quot;c&quot; &apos;d&apos;") {
+		t.Errorf("text not escaped:\n%s", svg)
+	}
+}
+
+func runes(l line) []rune {
+	var r []rune
+	for _, c := range l {
+		r = append(r, c.r)
+	}
+	return r
+}

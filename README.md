@@ -1,121 +1,192 @@
-# spoor
+<div align="center">
 
-**English** · [한국어](README.ko.md)
+**English** · [한국어](docs/readme/README_ko.md)
 
-**Has this Linux server already been broken into?** spoor answers that with one command.
-It looks at the places intruders leave traces (extra root accounts, cron jobs, systemd
-services, SSH keys, PAM, preload libraries, changed system programs, hidden or deleted
-processes, miners, web shells), explains each finding in plain words, and gives you a command
-to check it yourself. Then it can keep watching those places and tell you when something new
-shows up.
+<br>
 
-```sh
-sudo npx spoor-cli
-```
+<h1>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/brand/spoor-logo-dark.svg">
+  <img src="assets/brand/spoor-logo.svg" alt="spoor" width="420">
+</picture>
+</h1>
 
-spoor is for people who run their own servers but are not security experts. It is free and
-open source (Apache-2.0), a single static Go program, and it sends nothing anywhere unless
-you set up an alert channel.
+**Intrusion trace scanner for Linux servers**
 
-> **Status: 0.1 pre-release.** The commands below work from the first release (v0.1.0)
-> on. Until then, build from source (see [CONTRIBUTING.md](CONTRIBUTING.md)).
+One command to check whether a server is already compromised, then watch the places intruders leave traces. One static binary: no agent server, no cloud account, no LLM.
 
-## What it does and what it does not do
+<a href="https://github.com/corvus-gateway/spoor/releases/latest"><img src="https://img.shields.io/github/v/release/corvus-gateway/spoor?label=version&color=2ea44f&style=for-the-badge" alt="Latest release"></a>
+<a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg?style=for-the-badge" alt="License: Apache-2.0"></a>
+<a href="https://www.npmjs.com/package/spoor-cli"><img src="https://img.shields.io/npm/v/spoor-cli?label=npx%20spoor-cli&color=cb3837&style=for-the-badge&logo=npm&logoColor=white" alt="npm: spoor-cli"></a>
+<a href="https://github.com/corvus-gateway/spoor/pkgs/container/spoor"><img src="https://img.shields.io/badge/ghcr.io-corvus--gateway%2Fspoor-24292f.svg?style=for-the-badge&logo=docker&logoColor=white" alt="Container image: ghcr.io/corvus-gateway/spoor"></a>
+<a href="https://github.com/corvus-gateway/spoor/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/corvus-gateway/spoor/ci.yml?branch=main&label=CI&style=for-the-badge" alt="CI status"></a>
 
-spoor **does**:
+<br><br>
 
-- check a running server once for 22 kinds of intrusion traces, mapped to
-  [MITRE ATT&CK](https://attack.mitre.org/matrices/enterprise/linux/);
-- grade each finding (Known malicious, Suspicious, Needs review, Info) and say why, how to
-  look yourself, and what the common harmless cause is;
-- let you accept what is normal for your server, in a signed baseline;
-- watch the same places in the background and alert you about **new** findings
-  (mail, Telegram, Discord, Slack, ntfy, webhook, system log);
-- scan a disk or snapshot that is mounted somewhere else (`--root`).
+<img src="assets/demo/spoor-scan.svg" alt="spoor scan on a Debian 12 test server: a second UID 0 account and a download-and-run cron job reported as Suspicious, an extra root SSH key as Needs review, each with why, a command to check it and the common harmless cause" width="870">
 
-spoor **does not**:
+<a href="#quick-start"><b>Quick start</b></a> · <a href="#how-it-works">How it works</a> · <a href="#checks">Checks</a> · <a href="#watch-mode">Watch mode</a> · <a href="#documentation">Documentation</a>
 
-- **prove a server is clean.** "No traces found" means spoor did not find the traces it knows.
-  It never says "clean".
-- **see through a compromised kernel.** A kernel rootkit can lie to every program on the
-  server, spoor included. If you suspect that, scan the disk from another machine
-  ([offline mode](docs/offline.md), `--root`).
-- **block attacks.** It finds traces after the fact. Use a firewall, updates and good
-  passwords or keys to keep intruders out.
-- **look inside containers.** In 0.x, spoor sees containers only from the host: their
-  processes and sockets, not the files of their images.
-- **change your system.** Checks only read. spoor writes only its own files
-  (`/var/lib/spoor`, and `/etc/spoor` plus the service files when you run `spoor enable`).
-- **ship a large malware hash list yet.** The known-malware check works with your own lists
-  and a self-test entry; the MalwareBazaar list is not bundled yet
-  ([details](checks/known-malware/README.md)).
+If spoor helps you look after a server, a star on GitHub helps other people who run their own servers find it.
+
+</div>
+
+| | spoor | rkhunter, chkrootkit | AIDE, Tripwire | Wazuh, OSSEC |
+|---|:---:|:---:|:---:|:---:|
+| Judges the current state on the first run, without a baseline taken earlier | ✅ | ✅ | ❌ needs a database from a known-good state | ⚠️ rootkit and policy checks yes, file integrity no |
+| Compares system files with the package database (dpkg, rpm) | ✅ | ⚠️ rkhunter optional (`PKGMGR`); chkrootkit no | ❌ its own database | ❌¹ |
+| Keeps watching and alerts about new findings | ✅ real time + daily | 🧩 cron + mail | 🧩 cron + mail | ✅ |
+| Scans a detached disk or snapshot | ✅ `--root` | ⚠️ chkrootkit `-r` | 🧩 config (`root_prefix`) | ❌ agent on the running host |
+| Setup | one command | distro package | package, then a database on a clean system | manager server + one agent per host |
+| Each finding explained: why, how to check, common harmless cause | ✅ | ❌ log warnings | ❌ list of changed files | ⚠️ rule descriptions |
+
+✅ yes · 🧩 with extra setup or another tool · ⚠️ partly · ❌ no.
+¹ Other tools as described in their own documentation, read by the spoor maintainer in December 2026; they may have changed. spoor is young (0.x) and does less in many areas: Wazuh and OSSEC also analyse logs, audit configuration and manage many hosts from one place; rkhunter and chkrootkit know the files and strings of many specific older rootkits; AIDE and Tripwire watch every file you choose, not only the places spoor knows. They work well together with spoor.
+
+spoor is a free, open-source (Apache-2.0) **intrusion trace scanner** for people who run their
+own Linux servers but are not security experts. It looks at the places intruders leave traces
+(extra root accounts, cron jobs, systemd services, SSH keys, PAM, preload libraries, changed
+system programs, hidden or deleted processes, miners, web shells), explains every finding in
+plain words with a command to check it yourself, and can then keep watching those places and
+tell you when something new appears. It sends nothing anywhere unless you set up an alert
+channel.
+
+<p align="center">
+<img src="https://img.shields.io/badge/Go-1.27-00add8?style=flat-square&logo=go&logoColor=white" alt="Go 1.27">
+<img src="https://img.shields.io/badge/platform-linux_amd64_|_arm64-555?style=flat-square&logo=linux&logoColor=white" alt="Platforms: Linux amd64 and arm64">
+<img src="https://img.shields.io/badge/distros-Debian_|_Ubuntu_|_RHEL_family-a81d33?style=flat-square" alt="Distributions: Debian, Ubuntu, RHEL family">
+<img src="https://img.shields.io/badge/MITRE_ATT%26CK-mapped-c0392b?style=flat-square" alt="Findings mapped to MITRE ATT&CK">
+<a href="#release-binary-verified-by-hand"><img src="https://img.shields.io/badge/releases-signed_(cosign)-8250df?style=flat-square&logo=sigstore&logoColor=white" alt="Releases signed with cosign"></a>
+<img src="https://img.shields.io/badge/SBOM-SPDX-555?style=flat-square" alt="SPDX SBOM for every archive and package">
+<a href="https://scorecard.dev/viewer/?uri=github.com/corvus-gateway/spoor"><img src="https://api.scorecard.dev/projects/github.com/corvus-gateway/spoor/badge?style=flat-square" alt="OpenSSF Scorecard"></a>
+</p>
+
+## Limits
+
+Read these first. spoor is useful within them, and misleading if you forget them.
+
+- **A compromised kernel can fool any tool on the server**, spoor included. If you suspect
+  that, scan the disk from another machine ([offline scan](docs/offline.md), `--root`).
+- **It finds traces; it blocks nothing.** Keep intruders out with updates, a firewall and SSH
+  keys instead of passwords.
+- **"No traces found" does not mean "clean".** It means spoor did not find the traces it
+  knows. spoor never says a server is clean.
+- **Containers are seen only from the host** in 0.x: their processes and sockets, not the
+  files inside their images.
+- **The known-malware hash list is small for now.** The release ships mining pool domains,
+  miner ports and one harmless self-test hash. The MalwareBazaar hash list is not bundled yet;
+  you can add your own lists in `/etc/spoor/ioc.d/` ([details](ioc/data/README.md)).
+
+## Project Goal
+
+Most small servers are run by one person who would not notice an intruder: a second root
+account, an extra SSH key or a miner restarted by cron every ten minutes. The tools that catch
+these either need a clean baseline taken before the break-in, a central server, or the
+knowledge to read terse warnings. spoor aims to answer one plain question — *has this server
+already been broken into?* — on the first run, in words a non-specialist can act on, and to
+stay quiet on a normal server. Being quiet matters more than finding more: every false
+positive report makes spoor better.
+
+## Features
+
+**First scan**
+- 22 checks of the places intruders use to stay in, mapped to [MITRE ATT&CK](https://attack.mitre.org/matrices/enterprise/linux/) ([list](#checks))
+- Works on the first run: system files are compared with the package database (dpkg or rpm), not with a snapshot you had to take earlier
+- Four grades (Known malicious, Suspicious, Needs review, Info); each finding says **why** it may be a trace, **a command to check** it yourself and **when it is normal**
+- Exit codes for scripts: `0` nothing found, `1` needs review, `2` suspicious or known malicious, `3` error
+
+**Accept and baseline**
+- `spoor accept <ID>` marks a finding as checked and normal, with an optional note
+- Accepted findings come back when the trace changes (for example the file's content)
+- The baseline is signed; if someone edits it outside spoor, the next scan says so and shows everything again
+
+**Watch mode and alerts**
+- `spoor enable` installs a systemd service and a daily timer (or a cron entry without systemd)
+- Account, cron, systemd, SSH, sudo, PAM and preload changes are checked within about 2 seconds (inotify); processes, ports and kernel modules every minute
+- Alerts about **new** findings by mail, Telegram, Discord, Slack, ntfy or webhook, and always to the system log
+- Package updates by apt, dnf, yum or rpm do not cause alerts; a stopped watcher does
+
+**Output and automation**
+- Text for people, colored on a terminal; `--json` for scripts, `--sarif` (SARIF 2.1.0) for code scanning dashboards
+- Interface in English or Korean (`--lang ko`)
+- `--check` / `--skip` to run a subset, `--timeout` per check
+
+**Offline and container use**
+- `--root /mnt/disk` scans a detached disk or a mounted snapshot; symbolic links are resolved inside it
+- Container image that scans the host read-only, without installing anything on it
+- `npx spoor-cli` and a curl runner for a one-off check
+
+**Safe by design**
+- Checks only read; spoor writes only its own state (`/var/lib/spoor`, and `/etc/spoor` plus service files after `spoor enable`)
+- Files an intruder controls are read carefully: no FIFOs or devices, capped reads, shell-quoted paths in the suggested commands
+- No telemetry, no update check, no network connection except the alert channels you set up
+- Releases are reproducible builds with SHA-256 checksums, a keyless cosign signature, SPDX SBOMs and GitHub build provenance; npm packages carry npm provenance
+
+## How it works
+
+1. **Scan.** `sudo spoor` runs every check once and prints what it found, worst first.
+2. **Accept.** You look at each finding with its `check:` command. What is normal for your
+   server you accept; it stays out of later scans and alerts.
+3. **Watch.** `sudo spoor enable` keeps watching the same places and alerts you only about
+   findings that are new and not accepted.
 
 ## Quick start
 
 All ways run the same program. spoor needs root to read every account, home directory and
-process; see the [FAQ](#faq).
+process; without root it still runs and says what it skipped.
 
-### Once, without installing: npx
+### Once, with npx
 
-On a server with Node.js 16 or later (x86-64 or ARM64):
+On a server with Node.js 16 or later:
 
 ```sh
 sudo npx spoor-cli
-sudo npx spoor-cli --json
 ```
 
-The npm package contains the spoor binary for your CPU. There are no install scripts and
-nothing is downloaded at run time.
+The npm package contains the spoor binary for your CPU. It has no install scripts and
+downloads nothing at run time.
 
-### Once, without installing: curl
+### Once, with curl
 
 On a server without Node.js:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/corvus-gateway/spoor/main/scripts/run.sh | sudo sh
-curl -fsSL https://raw.githubusercontent.com/corvus-gateway/spoor/main/scripts/run.sh | sudo sh -s -- --json
 ```
 
 [`run.sh`](scripts/run.sh) downloads the release for your CPU into a temporary directory,
-checks its SHA-256 against `checksums.txt` (and the release signature, if
+checks it against `checksums.txt` (and its signature, if
 [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) is installed), runs
-`spoor scan`, deletes the temporary directory and exits with spoor's exit code. Set
-`SPOOR_REQUIRE_COSIGN=1` to refuse to run without a signature check, and
-`SPOOR_VERSION=0.1.0` to pick a release.
+`spoor scan` and deletes the directory. `SPOOR_REQUIRE_COSIGN=1` refuses to run without a
+signature check; `SPOOR_VERSION=0.1.1` picks a release; `sh -s -- --json` passes options.
 
-### Install a package (to keep watching)
+### Install a package, to keep watching
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/corvus-gateway/spoor/main/scripts/install.sh | sudo sh
-sudo spoor                 # check the server
-sudo spoor enable          # keep watching it
+sudo spoor            # check the server
+sudo spoor enable     # keep watching it
 ```
 
 [`install.sh`](scripts/install.sh) installs the `.deb` or `.rpm` from
-[GitHub Releases](https://github.com/corvus-gateway/spoor/releases), after the same checksum
-and signature checks. On systems without dpkg or rpm it installs the binary to
-`/usr/local/sbin/spoor`. Options: `sh -s -- --version 0.1.0`, `sh -s -- --binary`.
-Installing starts nothing. Our own APT and RPM repositories (so `apt upgrade` and
-`dnf upgrade` update spoor) are planned for 0.3.
+[GitHub Releases](https://github.com/corvus-gateway/spoor/releases) after the same checks, or
+the binary to `/usr/local/sbin` where there is no dpkg or rpm. Options: `--version 0.1.1`,
+`--binary`. Installing starts nothing.
 
-You can also download the package yourself and install it with `sudo apt install ./spoor_<version>_amd64.deb`
-or `sudo dnf install ./spoor-<version>-1.x86_64.rpm`.
-
-### Docker: scan the host read-only
+### Docker, scanning the host read-only
 
 ```sh
 docker run --rm --pid=host -v /:/host:ro ghcr.io/corvus-gateway/spoor
-docker run --rm --pid=host -v /:/host:ro ghcr.io/corvus-gateway/spoor scan --root /host --proc /proc --json
 ```
 
-The host's file system is mounted read-only at `/host`. `--pid=host` lets spoor see the host's
-processes; without it, use `scan --root /host --proc -` to skip the process checks. Nothing is
-installed on the host. Background watching is not available from the container.
+The host's file system is mounted read-only at `/host`; `--pid=host` lets spoor see the host's
+processes. Without it, add `scan --root /host --proc -` to skip the process checks. Watch mode
+is not available from the container.
 
 ### Release binary, verified by hand
 
 ```sh
-V=0.1.0; A=amd64    # or arm64
+V=0.1.1; A=amd64    # or arm64
 B=https://github.com/corvus-gateway/spoor/releases/download/v$V
 curl -fsSLO "$B/spoor_${V}_linux_$A.tar.gz"
 curl -fsSLO "$B/checksums.txt"
@@ -129,129 +200,65 @@ tar -xzf "spoor_${V}_linux_$A.tar.gz" spoor
 sudo ./spoor
 ```
 
-`checksums.txt` covers every archive, package and SBOM of the release, and its signature
-shows it was made by this repository's release workflow. Releases also carry GitHub build
-provenance (`gh attestation verify spoor_${V}_linux_$A.tar.gz --repo corvus-gateway/spoor`).
+`checksums.txt` covers every archive, package and SBOM of the release; its signature shows it
+was made by this repository's release workflow. Build provenance:
+`gh attestation verify spoor_${V}_linux_$A.tar.gz --repo corvus-gateway/spoor`.
 
-## What the output looks like
-
-A Debian 12 test container with two planted traces (a second UID 0 account and a cron job
-that downloads and runs a script):
-
-```text
-$ sudo spoor
-spoor 0.1.0 — 05d1563c8319 · Debian GNU/Linux 12 (bookworm) · packages dpkg
-22 checks · 900ms
-
-  Known malicious    0
-  Suspicious         2
-  Needs review       0
-  Info               2
-
-SUSPICIOUS
-  [accounts-3333bf9d] Account "toor" has UID 0 (full root rights) but is not named root  T1136
-      why:      Any account with UID 0 is root. A second root account under another name is a classic backdoor that survives a change of the root password.
-      check:    awk -F: '$3 == 0 {print $1, $3, $6, $7}' /etc/passwd
-      normal if: Very rare: some old appliances add a second root login (for example "toor") on purpose.
-  [cron-164d30de] Suspicious cron job in cron file /etc/cron.d/php-update  T1053.003
-      why:      Downloads a script and runs it immediately. Intruders add jobs like this so their program comes back on a schedule or after a reboot.
-      check:    sudo cat /etc/cron.d/php-update
-      normal if: Rarely legitimate; a few install scripts are run this way by hand-written jobs.
-
-2 info items hidden (--all to show)
-
-Accept items you have checked and found normal with `sudo spoor accept <ID>`; they are hidden from then on.
-Not finding traces does not prove the server is clean. If the kernel itself is compromised, any tool running on the server can be fooled (scan a detached disk with --root).
-$ echo $?
-2
-```
-
-On a freshly installed Debian 12, Ubuntu 24.04, Rocky Linux 9 or AlmaLinux 9 server, spoor
-should report no Suspicious or Known malicious findings and few or no Needs review items. If
-it flags something normal on your server, please [tell us](#faq).
-
-## Reading the results
+## Reading the result
 
 | Grade | Meaning | What to do |
-| --- | --- | --- |
-| **Known malicious** | Matches a known malware indicator (for example the file's SHA-256). | Treat the server as compromised. |
-| **Suspicious** | Rarely seen on a normally run server. | Look now with the `check:` command. If you cannot explain it, get help. |
-| **Needs review** | Can be normal, but a person should look. | Check it once; accept it if it is yours. |
-| **Info** | A listing without judgement: open ports, login accounts, cron jobs. Hidden unless you pass `--all`. | Nothing. The watcher uses these to notice new entries. |
+|---|---|---|
+| ⛔ **Known malicious** | Matches a known malware indicator (a file's SHA-256) | Treat the server as compromised |
+| 🔴 **Suspicious** | Rarely seen on a normally run server | Look now with the `check:` command; if you cannot explain it, get help |
+| 🟡 **Needs review** | Can be normal, but a person should look once | Check it; accept it if it is yours |
+| ℹ️ **Info** | A listing without judgement (open ports, login accounts, cron jobs); hidden unless `--all` | Nothing; watch mode uses it to notice new entries |
 
-Each finding has a stable ID such as `cron-164d30de`. Every finding shows:
+Exit code: `0` nothing found (or only info) · `1` needs review · `2` suspicious or known malicious · `3` spoor could not run.
 
-- **why**: why it can be a trace;
-- **check**: a command to look yourself (paths an intruder chose are shell-quoted, so pasting is safe);
-- **normal if**: the most common harmless cause.
-
-**Exit codes** (useful in scripts and CI): `0` nothing found (or only info), `1` needs review,
-`2` suspicious or known malicious, `3` spoor could not run.
-
-**Accepting what is normal.** After you have checked a finding, accept it and it is hidden
-from later scans and alerts:
+Each finding has a stable ID. After you have checked it, accept it:
 
 ```sh
-sudo spoor accept cron-164d30de --note "our backup job"
+sudo spoor accept cron-a01466aa --note "our backup job"
 sudo spoor accept --all-info          # every info item of the last scan
-sudo spoor accept --all-review        # every info and needs-review item
 sudo spoor accept --list              # what is accepted
-sudo spoor accept --revoke cron-164d30de
+sudo spoor accept --revoke cron-a01466aa
 sudo spoor scan --no-baseline         # show accepted findings too
 ```
 
-`accept` works on the last scan of this server (`/var/lib/spoor/last-scan.json`). The baseline
-(`/var/lib/spoor/baseline.json`) is signed with a key in `/etc/spoor/spoor.key`. If someone
-edits it outside spoor, the next scan reports that as Suspicious and shows everything again;
-`sudo spoor accept --reset` starts a new baseline. An accepted finding comes back when the
-trace changes (for example the file's content).
+Useful scan options: `--all` (show info items), `-v` (notes, skipped checks, timings),
+`--check cron,ssh-keys`, `--skip webshell`, `--lang ko`, `--no-color`. See `spoor scan -h`.
 
-Useful options of `spoor scan`: `--all` (show info items), `-v` (notes, skipped checks,
-timings), `--check cron,ssh-keys` / `--skip webshell`, `--lang ko` (Korean interface; finding
-texts are English for now), `--no-color`, `--no-save` (do not keep the result for `accept`),
-`--timeout 10m` (per check), `--workers N`. See `spoor scan -h`.
-
-## Watching in the background
+## Watch mode
 
 ```sh
-sudo spoor scan                        # look first, accept what is normal
-sudo spoor accept --all-info
 sudo spoor enable --daily 03:00 --notify mail:ops@example.com
-spoor status                           # on/off, last and next scan, channels
-sudo spoor notify test                 # send a test alert to every channel
-sudo spoor disable                     # stop; settings and baseline stay
-sudo spoor uninstall                   # remove service, settings and baseline
+spoor status                  # on or off, last and next scan, channels
+sudo spoor notify test        # send a test alert to every channel
+sudo spoor disable            # stop; settings and baseline stay
+sudo spoor uninstall          # remove service, settings and baseline
 ```
 
-`enable` installs a systemd service (the watcher) and a daily timer, or a cron entry on
-systems without systemd. Use `--dry-run` to see the files it would write.
+Look first (`sudo spoor`) and accept what is normal, then enable. `--dry-run` prints the
+files `enable` would write.
 
-- **What triggers an alert:** a **new** finding of any grade that is not accepted. A new SSH
-  key or a new cron line is alerted even though it is only Info or Needs review. Each finding
-  is alerted once.
-- **How fast:** changes to accounts, cron, systemd units, SSH keys and settings, sudoers, PAM,
-  preload, init scripts, shell start files and user autostart are checked within about
-  2 seconds (inotify). Processes, ports, outbound connections and kernel modules are checked
-  every minute (`--quick-interval`). The expensive checks (package file hashes, SUID, unowned
-  files, web shells, known malware) run in the daily scan.
-- **Package updates are filtered:** checks wait while apt, dnf, yum, rpm or
-  unattended-upgrade runs, then reload the package database, so updated files do not cause
-  alerts.
-- **Channels:** `mail:ADDR`, `telegram:TOKEN@CHAT`, `discord:URL`, `slack:URL`, `ntfy:TOPIC`,
-  `webhook:URL`; the system log always gets every alert. See [docs/notify.md](docs/notify.md).
-- **Resource use:** the watcher uses about 10–40 MB of memory and well under 1% CPU on average.
-  It runs with low CPU and I/O priority and a 200 MB memory limit.
-- If the watcher is stopped while watching is enabled, the daily scan alerts about that too.
+| What | How often |
+|---|---|
+| Accounts, cron, systemd units, SSH keys and settings, sudoers, PAM, preload, init scripts, shell start files, user autostart | within about 2 seconds of a change (inotify) |
+| Processes, listening ports, outbound connections, kernel modules | every minute (`--quick-interval`) |
+| Package file hashes, SUID files, unowned programs, web shells, known malware | daily full scan |
 
-Details: [docs/watch.md](docs/watch.md).
+Channels: `mail:ADDR`, `telegram:TOKEN@CHAT`, `discord:URL`, `slack:URL`, `ntfy:TOPIC`,
+`webhook:URL`; the system log always gets every alert ([docs/notify.md](docs/notify.md)).
+Each new finding is alerted once, whatever its grade. The watcher runs at low CPU and I/O
+priority with a 200 MB memory limit. Details: [docs/watch.md](docs/watch.md).
 
 ## Checks
 
-`spoor checks` lists them. Each check has a README with what it reads, what it reports, known
-false positives and how to verify by hand ([index](docs/checks.md)).
+`spoor checks` lists them. Each check has a page with what it reads, what it reports, known
+false positives and how to verify by hand ([overview](docs/checks.md)).
 
-| ID | What it looks at | ATT&CK | Grades it can give |
-| --- | --- | --- | --- |
+| ID | What it looks at | ATT&CK | Grades |
+|---|---|---|---|
 | [accounts](checks/accounts/README.md) | Extra UID 0 accounts, empty passwords, new login accounts | T1136 | Info – Suspicious |
 | [cron](checks/cron/README.md) | Cron jobs that download and run code, base64 payloads, programs in temp paths | T1053.003 | Info – Suspicious |
 | [deleted-exe](checks/deleted-exe/README.md) | Processes running from a deleted file or from memory (live only) | T1070.004 | Review – Malicious |
@@ -276,80 +283,69 @@ false positives and how to verify by hand ([index](docs/checks.md)).
 | [webshell](checks/webshell/README.md) | Web shells in web roots | T1505.003 | Review – Suspicious |
 
 "Malicious" is given only when a file's SHA-256 is on a known-malware list. "Live only" checks
-need the running system's processes and are skipped in offline scans.
+read running processes and are skipped in offline scans.
 
-## JSON and SARIF
+## JSON, SARIF and offline scans
 
 ```sh
-sudo spoor scan --json  > spoor.json     # for scripts and monitoring
-sudo spoor scan --sarif > spoor.sarif    # SARIF 2.1.0, for code scanning dashboards
+sudo spoor scan --json  > spoor.json      # for scripts and monitoring
+sudo spoor scan --sarif > spoor.sarif     # SARIF 2.1.0, for code scanning dashboards
 ```
 
-The JSON has the scan context (`host`, `os`, `root`, `live`, `package_manager`, `version`),
-one entry per check (`status`, `findings`, `notes`), the `findings` with `id`, `severity`,
-`title`, `reason`, `verify`, `benign`, `attack`, `path`, `evidence`, and `counts`. The exit
-code is the same as for text output. Field reference: [docs/output.md](docs/output.md).
+The exit code is the same as for text output. Fields: [docs/output.md](docs/output.md).
 
-## Offline mode
-
-If you think the kernel may be compromised, do not trust any program on that server. Mount
-its disk, or a snapshot of it, read-only on another Linux machine and scan it there:
+If the kernel may be compromised, mount the disk (or a snapshot) read-only on another Linux
+machine and scan it there. Live-only checks are skipped; 17 of 22 run.
 
 ```sh
 sudo mount -o ro /dev/sdb1 /mnt/suspect
 sudo spoor scan --root /mnt/suspect
 ```
 
-Checks that need live processes are skipped (17 of 22 checks run). File checks, package
-hashes, SUID files and known-malware hashes all work. Cloud snapshots, LVM and Docker:
-[docs/offline.md](docs/offline.md).
+Cloud snapshots, LVM and Docker: [docs/offline.md](docs/offline.md).
 
 ## FAQ
 
-**spoor reported something normal.** Accept it on your server with `sudo spoor accept <ID>`,
-and please open a [false positive report](https://github.com/corvus-gateway/spoor/issues/new?template=false_positive.yml)
-(remove secrets first). Making spoor quieter on real servers matters more to us than finding
-more, and reporters are credited in the release notes.
+**spoor reported something normal.** Accept it with `sudo spoor accept <ID>`, and please open
+a [false positive report](https://github.com/corvus-gateway/spoor/issues/new?template=false_positive.yml)
+(remove secrets first). On a freshly installed Debian 12, Ubuntu 24.04, Rocky Linux 9 or
+AlmaLinux 9 server spoor should report nothing Suspicious or Known malicious; these four are
+tested on every change.
 
-**Why does it need root?** Intruders hide in places only root can read: `/etc/shadow`, other
-users' home directories and SSH keys, `/proc/<pid>/exe` of other users' processes, root's
-crontab. Without root, spoor still runs but skips what it cannot read and says so.
+**Why does it need root?** Intruders hide where only root can read: `/etc/shadow`, other
+users' SSH keys, other users' processes, root's crontab.
 
-**Does it send data anywhere?** No. spoor makes no network connections, except to the alert
-channels you configure yourself (mail server, Telegram, Discord, Slack, ntfy, your webhook).
-There is no telemetry and no update check.
+**Does it send data anywhere?** No. There is no telemetry and no update check; the only
+connections are to the alert channels you configure.
 
-**Does it change my system?** Checks only read. spoor writes its own state in `/var/lib/spoor`,
-and `spoor enable` writes `/etc/spoor`, the systemd units (or `/etc/cron.d/spoor`) and, when
-spoor runs from a temporary place such as the npx cache, a copy at `/usr/local/sbin/spoor`.
-`spoor uninstall` removes all of that.
+**Other distributions?** Most work. Checks that compare with the package database need dpkg
+or rpm.
 
-**Which systems are supported?** Linux on x86-64 and ARM64. Debian 12, Ubuntu 24.04, Rocky
-Linux 9 and AlmaLinux 9 are tested on every change. Other distributions usually work; checks
-that compare with the package database need dpkg or rpm (Alpine's apk is experimental).
+## Documentation
 
-**How is it different from other tools?** They solve related but different problems:
+- [Checks](docs/checks.md): every check, when it runs, and a page per check
+- [Watch mode](docs/watch.md) and [alert channels](docs/notify.md)
+- [Offline scans](docs/offline.md) of detached disks and snapshots
+- [JSON and SARIF output](docs/output.md)
+- [Built-in indicator lists](ioc/data/README.md)
+- [Roadmap](ROADMAP.md)
 
-- **rkhunter** and **chkrootkit** look for known rootkits by their files and strings.
-  spoor looks mostly at persistence (how an intruder comes back) and explains each finding.
-- **Lynis** audits hardening: what could be configured better. spoor asks whether someone
-  is already in.
-- **AIDE** and other file integrity tools need a database taken while the server was clean.
-  spoor works on the first run without one, using the package database instead, and its
-  baseline is about findings, not every file.
-- **Wazuh** and **osquery** are platforms for many machines with a central server and their own
-  query or rule languages. spoor is one program for one server, with no setup.
+## Contributing
 
-They can be used together.
+Bug reports, false positive reports, new checks and fixes are welcome. Read the
+[contributor guide](CONTRIBUTING.md) (how to add a check, test on real distributions and sign
+off commits), the [Code of Conduct](CODE_OF_CONDUCT.md) and [GOVERNANCE.md](GOVERNANCE.md).
 
-## Project
+## Security
 
-- **Status:** 0.1 pre-release. Interfaces and output may still change before 1.0.
-- [ROADMAP.md](ROADMAP.md): what is planned.
-- [CONTRIBUTING.md](CONTRIBUTING.md): how to report, add a check or send a fix.
-- [SECURITY.md](SECURITY.md): reporting a vulnerability privately.
-- [GOVERNANCE.md](GOVERNANCE.md) and [Code of Conduct](CODE_OF_CONDUCT.md).
-- [AI-DECLARATION.md](AI-DECLARATION.md): spoor is developed with an AI coding assistant; how
-  and how the work is checked.
-- License: [Apache-2.0](LICENSE). spoor is a sister project of
-  [Corvus](https://github.com/corvus-gateway/corvus).
+Please report vulnerabilities privately — see [SECURITY.md](SECURITY.md).
+
+## AI declaration
+
+spoor is developed with the help of an AI coding assistant. Where and how it is used, and how
+every change is checked, is described in [AI-DECLARATION.md](AI-DECLARATION.md).
+
+## License
+
+[Apache License 2.0](LICENSE) © 2026 Jikwang Moon. See [NOTICE](NOTICE).
+spoor is a sister project of [Corvus](https://github.com/corvus-gateway/corvus).

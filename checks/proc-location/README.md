@@ -65,7 +65,11 @@ PID 1's and the scanned root's. A service that systemd sandboxes
 host's root and is judged like any host process (see
 [docs/offline.md](../../docs/offline.md#containers-on-the-server)).
 Files such processes name (a relative script, a `#!` line) are read through
-`/proc/PID/root`, so a service's private `/tmp` hides nothing.
+`/proc/PID/root`, so a service's private `/tmp` hides nothing. When such a
+process sees another file at its program's path than the scanned root has
+(something was mounted over the path in its namespace, or the path exists
+only there; compared by device and inode), it is reported as Suspicious:
+its path and package describe a file it does not run.
 
 Processes are grouped per program (or interpreter + script); the finding
 lists their PIDs. Keys contain paths, never PIDs.
@@ -81,6 +85,7 @@ compared by device and inode, not only by path) is never reported: the
 | Suspicious | Program or script in a temporary directory, or in a hidden directory outside home directories, or under a blank/dot-only name; a process pretending to be a kernel thread (by its name, its `[bracketed]` command line, or a program file named like one, e.g. `kswapd0`). |
 | Suspicious | Program or script in a hidden folder of a home directory whose path or command line matches a strong heuristic (miner, reverse shell). |
 | Review | Program or script in a hidden folder of a home directory (`~/.paseo/...`): user-installed tools commonly live there. |
+| Suspicious | A process in its own mount namespace on the host's root runs a program that is not the system's file at the same path (mounted over it, e.g. `unshare -m; mount --bind /tmp/m /usr/sbin/cron`). |
 | Review | Program in a system directory that no package owns. |
 | Review | An `rpm-tmp.*` scriptlet run by something that is not a package manager, or an Ansible module (`ansible-tmp-*/AnsiballZ_*.py`). Keys of these use a wildcard for the random part. |
 | — | `rpm` scriptlets (`/bin/sh /var/tmp/rpm-tmp.XXXX`) whose parent is rpm, dnf, yum, PackageKit, ... are normal during package installs and not reported. |

@@ -123,6 +123,7 @@ func (Check) Run(ctx *check.Context) ([]check.Finding, error) {
 		if r.location(p) {
 			continue
 		}
+		r.shadowed(p)
 		r.script(p)
 		r.unowned(p)
 	}
@@ -487,6 +488,27 @@ func (r *run) masquerade(p *sysview.Process) {
 		Reason:   fmt.Sprintf("The process calls itself %s like a kernel thread, but it %s (program: %s). Malware such as cryptocurrency miners disguises itself this way.", shown, ev, exe),
 		Verify:   verifyCmd(p.PID),
 		Benign:   "Very rarely legitimate; a few programs rename their processes in brackets.",
+	})
+}
+
+// shadowed reports a process on the scanned root, in its own mount
+// namespace, that sees another file at its program's path than the
+// scanned root has: something was mounted over the path (or it exists only
+// there). Its path and package then describe a file it does not run, which
+// is how a program can hide behind an ordinary packaged name (unshare -m;
+// mount --bind /tmp/m /usr/sbin/cron).
+func (r *run) shadowed(p *sysview.Process) {
+	if !strings.HasPrefix(p.Exe, "/") || !r.cont.Shadowed(p.PID, p.Exe) {
+		return
+	}
+	r.add(p, check.Finding{
+		Severity: check.Suspicious,
+		Key:      "shadowed:" + p.Exe,
+		Path:     p.Exe,
+		Title:    fmt.Sprintf("Process %s (PID %d) runs %s, but not the system's file at that path", name(p), p.PID, p.Exe),
+		Reason:   "The process has its own mount namespace, and in it another file was mounted over this path (or the path exists only there). The program it runs is therefore not the file that the system, its package database and file scanners see at " + p.Exe + ". Hiding a program behind an ordinary packaged name this way requires deliberate effort.",
+		Verify:   verifyCmd(p.PID) + "; sudo ls -liL " + check.Quote(fmt.Sprintf("/proc/%d/root%s", p.PID, p.Exe)) + " " + check.Quote(p.Exe),
+		Benign:   "Very rare: a service whose unit mounts another program over a system path (BindReadOnlyPaths=, BindPaths=, ExtensionImages=), or a sandbox such as firejail --private-bin.",
 	})
 }
 

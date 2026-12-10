@@ -504,3 +504,30 @@ func TestSandboxedServiceIsHost(t *testing.T) {
 		t.Errorf("container evidence: %v", c.Evidence)
 	}
 }
+
+// A process in its own mount namespace on the host root can mount a file
+// over a packaged program and run it (unshare -m; mount --bind /tmp/m
+// /usr/sbin/cron; rm /tmp/m; exec /usr/sbin/cron): the path and package
+// look ordinary, but the program it runs is not the system's. PID 1's root
+// is the guest directory /hostview here, standing in for what the
+// namespace shows. A sandboxed service that sees the system's own file is
+// not reported.
+func TestSandboxedShadowedProgram(t *testing.T) {
+	fs := checktest.NewFS(t)
+	fs.File("/usr/sbin/cron", "ELF cron", 0o755).Owned("/usr/sbin/cron", "cron", "")
+	fs.File("/usr/sbin/nginx", "ELF nginx", 0o755).Owned("/usr/sbin/nginx", "nginx-core", "")
+	fs.File("/hostview/usr/sbin/cron", "ELF miner", 0o755)
+	for _, p := range []checktest.FakeProcess{
+		{PID: 1, Comm: "systemd", Cmdline: []string{"/sbin/init"}, Exe: "/usr/lib/systemd/systemd", MountNS: checktest.HostMountNS, Root: "/hostview"},
+		{PID: 20, PPID: 1, Comm: "cron", Cmdline: []string{"/usr/sbin/cron", "-f"}, Exe: "/usr/sbin/cron", MountNS: checktest.SandboxMountNS, Root: "/hostview"},
+		{PID: 21, PPID: 1, Comm: "nginx", Cmdline: []string{"nginx: master process"}, Exe: "/usr/sbin/nginx", MountNS: checktest.SandboxMountNS, Root: "/"},
+	} {
+		fs.Process(p)
+	}
+	got := checktest.Run(t, Check{}, fs.Context())
+	f := checktest.Want(t, got, check.Suspicious, "shadowed:/usr/sbin/cron")
+	if f.PID != 20 {
+		t.Errorf("finding %+v", f)
+	}
+	checktest.NoneAbout(t, got, check.Info, "nginx")
+}

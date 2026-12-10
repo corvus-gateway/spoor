@@ -19,7 +19,7 @@ Add your own lists in `/etc/spoor/ioc.d/` with the same file names and formats.
 | `mining-pools.txt` | public cryptocurrency mining pool domains | compiled by the spoor maintainers from public pool documentation (facts, no license restrictions) |
 | `mining-ports.txt` | TCP ports strongly associated with stratum mining | same |
 | `hashes-selftest.sha256` | one harmless self-test entry (see below) | spoor maintainers |
-| `hashes-malwarebazaar.sha256` | *(optional)* hashes of Linux malware from MalwareBazaar | abuse.ch MalwareBazaar, CC0; generated with `tools/iocupdate` |
+| `hashes-malwarebazaar.sha256` | hashes of Linux malware from MalwareBazaar | abuse.ch MalwareBazaar, CC0; generated with `tools/iocupdate` |
 
 `hashes-malwarebazaar.sha256` is refreshed monthly by the `ioc-update`
 workflow (`.github/workflows/ioc-update.yml`), which opens a pull request.

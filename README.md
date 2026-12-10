@@ -73,9 +73,10 @@ Read these first. spoor is useful within them, and misleading if you forget them
   knows. spoor never says a server is clean.
 - **Containers are seen only from the host** in 0.x: their processes and sockets, not the
   files inside their images.
-- **No known-malware hash list is bundled yet.** The release ships mining pool domains,
-  miner ports and one harmless self-test hash; the MalwareBazaar hash list is not included
-  yet. Until it is, the Known malicious grade comes only from lists you add yourself in
+- **The known-malware list is narrow.** It holds about 1,600 SHA-256 hashes of Linux server
+  malware from MalwareBazaar (miners, botnets and backdoors such as Kinsing, Kaiji, Tsunami
+  and XorDDoS), refreshed monthly. A hash only matches an exact file, so new or rebuilt
+  malware is caught by the other checks or not at all. Add your own lists in
   `/etc/spoor/ioc.d/` ([details](ioc/data/README.md)).
 
 ## Project Goal

@@ -128,3 +128,35 @@ func TestBenignServiceLines(t *testing.T) {
 		}
 	}
 }
+
+func TestRedirectIsNotExec(t *testing.T) {
+	quiet := []string{
+		"0 */6 * * * curl -fsS 'https://example.com/job' > /dev/null 2>> /tmp/job-error.log",
+		"*/5 * * * * /usr/local/bin/backup >/var/tmp/backup.log 2>&1",
+		"@daily /usr/bin/report < /tmp/input.txt",
+		"0 1 * * * /usr/bin/task &> /dev/shm/task.log",
+	}
+	for _, line := range quiet {
+		for _, h := range Scan(line) {
+			if h.Rule == "temp-exec" || h.Rule == "hidden-path" {
+				t.Errorf("%q: redirect target flagged as %s", line, h.Rule)
+			}
+		}
+	}
+	loud := []string{
+		"* * * * * /tmp/x > /tmp/x.log",
+		"@reboot /dev/shm/.k 2>/dev/null",
+		"* * * * * cd /tmp && ./x >/dev/null; /var/tmp/y",
+	}
+	for _, line := range loud {
+		found := false
+		for _, h := range Scan(line) {
+			if h.Rule == "temp-exec" || h.Rule == "hidden-path" {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("%q: program in a temp dir must still be flagged", line)
+		}
+	}
+}

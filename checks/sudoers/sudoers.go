@@ -394,7 +394,14 @@ func (e *env) judgeRule(s *Sudoers, r Rule) check.Finding {
 		}
 		if e.rng.IsSystem(u) || !u.CanLogin() {
 			ev["service_user"] = p.User
-			if broad {
+			if vendor := vendorAgent(r.File, p.User); vendor != "" && broad {
+				if sev < check.Review {
+					sev = check.Review
+				}
+				reasons = append(reasons, fmt.Sprintf("%q is a service account with root rights. This file and account are the ones the %s installs, so this is expected on that platform; it still means a compromise of that agent gives root.", p.User, vendor))
+				benign = "Installed by the " + vendor + "."
+				ev["vendor"] = vendor
+			} else if broad {
 				sev = check.Suspicious
 				reasons = append(reasons, fmt.Sprintf("%q is a service account (UID %d, shell %s). A web server or daemon account with root rights is a common way intruders turn a hacked service into root.", p.User, u.UID, u.Shell))
 				benign = "Rare: a deployment or CI account created as a system account and given full sudo by an administrator."
@@ -616,4 +623,34 @@ func appendUnique(s []string, v string) []string {
 		}
 	}
 	return append(s, v)
+}
+
+// vendorAgents lists sudo rule files that cloud vendors' guest agents
+// install on their default images, with the service accounts they grant.
+// A broad rule there is graded Review (not Suspicious) because it is part
+// of the platform's default install. Both the file name and the account
+// must match, so an intruder cannot reuse the name with another account.
+var vendorAgents = map[string]struct {
+	vendor string
+	users  []string
+}{
+	"100-oracle-cloud-agent-users": {"Oracle Cloud Agent", []string{"snap_daemon", "oracle-cloud-agent", "ocarun"}},
+}
+
+// vendorAgent returns the vendor name when file is a known vendor agent's
+// sudo rule file in /etc/sudoers.d and user is one of its accounts.
+func vendorAgent(file, user string) string {
+	if path.Dir(file) != "/etc/sudoers.d" {
+		return ""
+	}
+	v, ok := vendorAgents[path.Base(file)]
+	if !ok {
+		return ""
+	}
+	for _, u := range v.users {
+		if u == user {
+			return v.vendor
+		}
+	}
+	return ""
 }

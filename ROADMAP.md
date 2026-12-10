@@ -35,9 +35,7 @@ done.
 
 ## Still open
 
-- **0.3:** the APT and RPM repositories, `auth.log` login records, optional YARA rules, and a
-  bundled malware hash list (MalwareBazaar, see
-  [known-malware](checks/known-malware/README.md)).
+- **0.3:** the APT and RPM repositories, `auth.log` login records and optional YARA rules.
 - **1.0:** finding texts in Korean, the external security review, a second maintainer, SLSA
   provenance level documented and verified.
 

@@ -97,7 +97,7 @@ func cmdScan(g *globals, args []string) int {
 	all := fs.Bool("all", false, "also show info items (open ports, login accounts)")
 	verbose := fs.Bool("v", false, "verbose: notes, skipped checks, timings")
 	noBaseline := fs.Bool("no-baseline", false, "show accepted findings too")
-	noSave := fs.Bool("no-save", false, "do not save the result for `spoor accept`")
+	noSave := fs.Bool("no-save", false, "do not save the result used by spoor accept")
 	if _, err := parse(fs, args); err != nil {
 		return flagErr(err)
 	}

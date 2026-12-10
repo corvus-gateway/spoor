@@ -18,6 +18,7 @@ type dpkgPkg struct {
 	multiSame bool
 	conffiles map[string]string // path -> md5
 	installed bool
+	full      bool // state "installed" (not config-files, half-configured, ...)
 }
 
 // parseDpkgStatus parses /var/lib/dpkg/status.
@@ -52,6 +53,7 @@ func parseDpkgStatus(b []byte) []dpkgPkg {
 				// "install ok installed", "hold ok installed",
 				// "deinstall ok config-files", "install ok half-configured"
 				p.installed = len(f) == 3 && f[2] != "not-installed"
+				p.full = len(f) == 3 && f[2] == "installed"
 			case "Conffiles":
 				inConf = true
 			}
@@ -90,6 +92,9 @@ func loadDpkg(root *sysview.Root) (DB, error) {
 	x := NewIndex("dpkg", root)
 	for _, p := range pkgs {
 		x.AddPackage(p.name)
+		if !p.full {
+			x.markPartial(p.name)
+		}
 		base := p.name
 		if p.multiSame || !root.Exists(path.Join(dpkgInfo, base+".list")) {
 			if root.Exists(path.Join(dpkgInfo, p.name+":"+p.arch+".list")) {

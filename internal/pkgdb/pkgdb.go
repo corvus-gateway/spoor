@@ -85,6 +85,10 @@ type DB interface {
 	Known() bool
 	// Packages is the number of installed packages.
 	Packages() int
+	// Installed reports whether package name is fully installed (not
+	// only its configuration files left after removal, not half
+	// installed).
+	Installed(name string) bool
 	// Lookup finds the entry for a guest path (any spelling that resolves
 	// to the same file).
 	Lookup(p string) (File, bool)
@@ -113,6 +117,7 @@ type Index struct {
 	kind     string
 	root     *sysview.Root
 	pkgs     map[string]bool
+	partial  map[string]bool // dpkg packages present but not fully installed
 	warnings []string
 
 	recs    []rec
@@ -454,6 +459,18 @@ func (x *Index) canonDir(d string) string {
 func (x *Index) Kind() string  { return x.kind }
 func (x *Index) Known() bool   { return x.kind != "none" }
 func (x *Index) Packages() int { return len(x.pkgs) }
+
+// Installed reports whether package name is fully installed.
+func (x *Index) Installed(name string) bool { return x.pkgs[name] && !x.partial[name] }
+
+// markPartial records a package that dpkg lists in a state other than
+// "installed" (config-files, half-configured, ...).
+func (x *Index) markPartial(name string) {
+	if x.partial == nil {
+		x.partial = map[string]bool{}
+	}
+	x.partial[name] = true
+}
 func (x *Index) Warnings() []string {
 	return append([]string(nil), x.warnings...)
 }

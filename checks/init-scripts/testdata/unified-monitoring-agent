@@ -1,0 +1,50 @@
+#!/bin/sh
+### BEGIN INIT INFO
+# Provides:          unified-monitoring-agent
+# Required-Start:    $network $local_fs
+# Required-Stop:     $network $local_fs
+# Default-Start:     2 3 4 5
+# Default-Stop:      0 1 6
+# Short-Description: Oracle Unified Agent fluentd distribution
+# Description:       unified-monitoring-agent is a fluentd based logs and metrics agents
+### END INIT INFO
+
+
+export PATH=/sbin:/usr/sbin:/bin:/usr/bin
+
+AGENT_NAME=unified-monitoring-agent
+AGENT_HOME=/opt/unified-monitoring-agent
+AGENT_DEFAULT=/etc/sysconfig/unified-monitoring-agent
+AGENT_USER=unified-monitoring-agent
+AGENT_GROUP=unified-monitoring-agent
+AGENT_RUBY=/opt/unified-monitoring-agent/embedded/bin/ruby
+AGENT_BIN_FILE=/usr/sbin/unified-monitoring-agent
+AGENT_LOG_FILE=/var/log/unified-monitoring-agent/unified-monitoring-agent.log
+AGENT_PID_FILE=/var/run/unified-monitoring-agent/unified-monitoring-agent.pid
+AGENT_LOCK_FILE=/var/lock/subsys/unified-monitoring-agent
+AGENT_OPTIONS="--use-v1-config"
+
+# timeout can be overridden from /etc/sysconfig/unified-monitoring-agent
+STOPTIMEOUT=120
+
+# Read configuration variable file if it is present
+if [ -f "${AGENT_DEFAULT}" ]; then
+  . "${AGENT_DEFAULT}"
+fi
+
+if [ -n "${name}" ]; then
+# (shortened for the test: the real script defines start/stop/status
+# functions around start-stop-daemon)
+case "$1" in
+start)
+  start-stop-daemon --start --quiet --pidfile "${AGENT_PID_FILE}" --chuid "${AGENT_USER}:${AGENT_GROUP}" \
+    --exec "${AGENT_RUBY}" -- "${AGENT_BIN_FILE}" ${AGENT_OPTIONS} --daemon "${AGENT_PID_FILE}" --log "${AGENT_LOG_FILE}"
+  ;;
+stop)
+  start-stop-daemon --stop --quiet --retry "${STOPTIMEOUT}" --pidfile "${AGENT_PID_FILE}"
+  ;;
+*)
+  echo "Usage: $0 {start|stop}" >&2
+  exit 3
+  ;;
+esac

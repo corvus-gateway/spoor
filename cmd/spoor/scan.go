@@ -98,6 +98,7 @@ func cmdScan(g *globals, args []string) int {
 	verbose := fs.Bool("v", false, "verbose: notes, skipped checks, timings")
 	noBaseline := fs.Bool("no-baseline", false, "show accepted findings too")
 	noSave := fs.Bool("no-save", false, "do not save the result used by spoor accept")
+	ascii := fs.Bool("ascii", false, "draw the report with ASCII characters only (default when the locale is not UTF-8)")
 	if _, err := parse(fs, args); err != nil {
 		return flagErr(err)
 	}
@@ -126,7 +127,11 @@ func cmdScan(g *globals, args []string) int {
 		}
 	} else {
 		color := !g.noColor && report.IsTerminal(os.Stdout)
-		if err := report.Text(g.stdout, res, report.TextOptions{Color: color, ShowAll: *all, Verbose: *verbose, Lang: g.lang, NotRoot: os.Geteuid() != 0}); err != nil {
+		opts := report.TextOptions{
+			Color: color, ShowAll: *all, Verbose: *verbose, Lang: g.lang, NotRoot: os.Geteuid() != 0,
+			Width: report.TermWidth(os.Stdout), Unicode: !*ascii && report.UTF8Locale(),
+		}
+		if err := report.Text(g.stdout, res, opts); err != nil {
 			return exitError
 		}
 	}

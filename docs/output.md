@@ -35,13 +35,31 @@ esac
 
 ## Text output
 
-- A header with the version, host name, operating system, package manager, number of checks
-  and run time.
-- A count per grade.
-- The findings, worst first. Each line starts with the finding ID in brackets, then the title
-  and the ATT&CK technique, followed by `why`, `check` (a command to look yourself) and
-  `normal if` (the most common harmless cause).
-- How many info and accepted items are hidden.
+From top to bottom:
+
+- A header between two rules: version, host name, operating system, package manager, number
+  of checks and run time.
+- A warning when spoor runs without root.
+- One section per grade that has findings, worst first, each introduced by a rule with the
+  grade and its count (`── SUSPICIOUS (2) ───`). Findings are numbered through the report
+  (`[1]`, `[2]`, ...). The first line holds the finding ID (the one `spoor accept` takes),
+  the title and the ATT&CK technique; below it come `why`, `check` (a command to look
+  yourself) and `normal if` (the most common harmless cause), with wrapped lines indented
+  under the value.
+- Notes: hidden accepted items, checks that failed, warnings.
+- **A summary box at the end**: the count per grade, a one-line verdict (known malware: treat
+  the server as compromised; suspicious: investigate before trusting it; otherwise how many
+  items need review) and the next steps (`spoor accept`, `--all`, `sudo`, `--root`). It is
+  the last thing printed, so it is on screen when the scan ends.
+
+The report is laid out for the terminal width (`COLUMNS` if set, else the window size),
+kept between 60 and 100 columns; when the output is not a terminal it is 80 columns. Text is
+wrapped at spaces. A `check` command is never broken inside a word: when it does not fit, it
+is split only after a `; ` outside quotes, so every line is a complete command and pasting
+all lines runs the same thing; a single command longer than the line runs past it.
+
+Rules are drawn with box-drawing characters (`═ ─`) when the locale is UTF-8 (`LC_ALL`,
+`LC_CTYPE` or `LANG`), and with `= -` otherwise or with `--ascii`.
 
 Colors are used when the output is a terminal; `--no-color` or the environment variable
 `NO_COLOR` turns them off. `--lang ko` (or a Korean `LANG`) shows spoor's own text in Korean;

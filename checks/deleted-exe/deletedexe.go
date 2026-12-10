@@ -16,7 +16,6 @@ package deletedexe
 import (
 	"fmt"
 	"io"
-	"os"
 	"path"
 	"sort"
 	"strconv"
@@ -255,7 +254,7 @@ func current(ctx *check.Context, g *group) (exists bool, owner string) {
 	if g.foreign {
 		// The path is relative to the container's root, reachable through
 		// /proc/PID/root.
-		_, err := os.Stat(ctx.Proc.File(strconv.Itoa(g.procs[0].PID) + "/root" + g.exe))
+		_, err := ctx.Proc.ProcRoot(g.procs[0].PID).Stat(g.exe)
 		return err == nil, ""
 	}
 	if g.shadowed {

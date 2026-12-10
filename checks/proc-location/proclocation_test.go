@@ -531,3 +531,24 @@ func TestSandboxedShadowedProgram(t *testing.T) {
 	}
 	checktest.NoneAbout(t, got, check.Info, "nginx")
 }
+
+// A relative script argument of a container process is looked up inside the
+// container: an absolute link there points into the container's root, not
+// spoor's.
+func TestContainerScriptThroughAbsoluteLink(t *testing.T) {
+	fs := checktest.NewFS(t)
+	croot := checktest.ContainerRoot
+	fs.File(croot+"/srv/spoor-test-payload/run.py", "print(1)\n", 0o644)
+	fs.Symlink("/srv/spoor-test-payload/run.py", croot+"/tmp/run.py")
+	for _, p := range []checktest.FakeProcess{
+		{PID: 1, Comm: "systemd", Cmdline: []string{"/sbin/init"}, Exe: "/usr/lib/systemd/systemd", MountNS: checktest.HostMountNS, Root: "/"},
+		{PID: 30, PPID: 1, Comm: "python3", Cmdline: []string{"python3", "run.py"}, Exe: "/usr/bin/python3", Cwd: "/tmp", MountNS: checktest.ContainerMountNS, Root: croot},
+	} {
+		fs.Process(p)
+	}
+	got := checktest.Run(t, Check{}, fs.Context())
+	f := checktest.Want(t, got, check.Suspicious, "script:/usr/bin/python3 /tmp/run.py")
+	if !strings.HasPrefix(f.Evidence["container"], "yes") {
+		t.Errorf("container evidence: %v", f.Evidence)
+	}
+}

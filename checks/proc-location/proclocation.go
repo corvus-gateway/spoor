@@ -449,7 +449,7 @@ func interpreter(p *sysview.Process) string {
 // container, or a service with a private /tmp).
 func (r *run) isFile(pr *sysview.Process, p string) bool {
 	if r.cont.OwnMounts(pr.PID) {
-		st, err := os.Stat(r.ctx.Proc.File(strconv.Itoa(pr.PID) + "/root" + p))
+		st, err := r.ctx.Proc.ProcRoot(pr.PID).Stat(p)
 		return err == nil && st.Mode().IsRegular()
 	}
 	st, err := r.ctx.Root.Stat(p)
@@ -586,7 +586,7 @@ func (r *run) fileFingerprint(pr *sysview.Process, p string) string {
 	var st os.FileInfo
 	var err error
 	if r.cont.OwnMounts(pr.PID) {
-		st, err = os.Stat(r.ctx.Proc.File(strconv.Itoa(pr.PID) + "/root" + p))
+		st, err = r.ctx.Proc.ProcRoot(pr.PID).Stat(p)
 	} else {
 		st, err = r.ctx.Root.Stat(p)
 	}

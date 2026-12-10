@@ -81,8 +81,8 @@ type group struct {
 	// shadowed: a process on the host root in its own mount namespace
 	// sees another file at exe than the scanned root (mounted over it).
 	shadowed bool
-	sha256  string
-	hashErr error
+	sha256   string
+	hashErr  error
 }
 
 // Run lists processes whose executable was deleted.

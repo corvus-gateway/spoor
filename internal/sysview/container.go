@@ -1,6 +1,8 @@
 package sysview
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"strconv"
 	"sync"
@@ -34,6 +36,7 @@ import (
 // the namespace decides (the earlier behavior).
 type Containers struct {
 	proc  *Proc
+	root  *Root
 	refNS string
 	refs  []devIno
 	mu    sync.Mutex
@@ -51,7 +54,7 @@ type devIno struct{ dev, ino uint64 }
 // Containers returns a container test for the processes of p, with root as
 // the scanned root. It may be used from several goroutines.
 func (p *Proc) Containers(root *Root) *Containers {
-	c := &Containers{proc: p, memo: map[int]procView{}}
+	c := &Containers{proc: p, root: root, memo: map[int]procView{}}
 	if p == nil {
 		return c
 	}
@@ -110,11 +113,70 @@ func (c *Containers) read(pid int) procView {
 	return v
 }
 
+// Shadowed reports whether guest path p, as process pid sees it, is
+// another file than the scanned root's file at p: pid runs on the scanned
+// root (it is not Foreign) but has its own mount namespace, and in that
+// namespace something is mounted over p, or p exists only there.
+//
+// Creating a mount namespace and bind-mounting a file over a packaged
+// path (unshare -m; mount --bind /tmp/x /usr/lib/libz.so.1) makes the
+// process use a file that the scanned root does not show; such a file must
+// not be judged by the scanned root's file at the same path. Shadowed is
+// false when either side cannot be read.
+func (c *Containers) Shadowed(pid int, guest string) bool {
+	if c == nil || c.root == nil {
+		return false
+	}
+	if v := c.view(pid); !v.ownMounts || v.foreign {
+		return false
+	}
+	pst, err := c.proc.ProcRoot(pid).Stat(guest)
+	if err != nil {
+		return false
+	}
+	return c.differs(pst, guest)
+}
+
+// ExeShadowed reports whether the program that process pid runs
+// (/proc/PID/exe) is another file than the scanned root's file at guest
+// path p, the path the process names for it, for a process on the scanned
+// root with its own mount namespace (see Shadowed).
+func (c *Containers) ExeShadowed(pid int, guest string) bool {
+	if c == nil || c.root == nil {
+		return false
+	}
+	if v := c.view(pid); !v.ownMounts || v.foreign {
+		return false
+	}
+	est, err := os.Stat(c.proc.ExeFile(pid))
+	if err != nil {
+		return false
+	}
+	return c.differs(est, guest)
+}
+
+// differs reports whether st is not the scanned root's file at guest path
+// p (also when p does not exist in the scanned root).
+func (c *Containers) differs(st os.FileInfo, guest string) bool {
+	hst, err := c.root.Stat(guest)
+	if err != nil {
+		return errors.Is(err, fs.ErrNotExist)
+	}
+	return !os.SameFile(st, hst)
+}
+
+// ProcRoot returns the file system as process pid sees it, through
+// /proc/PID/root. Symbolic links are resolved inside it, so an absolute
+// link does not lead back to spoor's own view.
+func (p *Proc) ProcRoot(pid int) *Root {
+	return &Root{host: p.File(strconv.Itoa(pid) + "/root")}
+}
+
 // OpenInRoot opens guest path p as process pid sees it, through
 // /proc/PID/root. Like Root.Open it refuses FIFOs, sockets and devices
 // without blocking and does not follow a final symbolic link.
 func (p *Proc) OpenInRoot(pid int, guest string) (*os.File, error) {
-	return openRegular(p.File(strconv.Itoa(pid)+"/root") + clean(guest))
+	return p.ProcRoot(pid).Open(guest)
 }
 
 func statDevIno(p string) (devIno, bool) {

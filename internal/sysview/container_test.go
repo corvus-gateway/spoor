@@ -72,3 +72,65 @@ func TestOpenInRoot(t *testing.T) {
 		t.Error("directory opened as a regular file")
 	}
 }
+
+// shadowFS has PID 1 and a sandboxed service (own mount namespace, PID 1's
+// root) whose view is the guest directory /hostview, while the scanned root
+// is the fake root itself: the files under /hostview stand in for what the
+// service sees after mounts in its namespace (mount --bind over a path).
+func shadowFS(t *testing.T) *checktest.FS {
+	fs := checktest.NewFS(t)
+	fs.File("/usr/lib/libz.so.1", "zlib", 0o644)
+	fs.File("/hostview/usr/lib/libz.so.1", "evil", 0o644)
+	fs.File("/hostview/usr/lib/libonly.so", "evil", 0o644)
+	fs.Process(checktest.FakeProcess{PID: 1, Comm: "systemd", Exe: "/usr/lib/systemd/systemd", MountNS: checktest.HostMountNS, Root: "/hostview"})
+	fs.Process(checktest.FakeProcess{PID: 20, Comm: "p", ExeContent: "evil", MountNS: checktest.SandboxMountNS, Root: "/hostview"})
+	fs.Process(checktest.FakeProcess{PID: 10, Comm: "p", ExeContent: "evil", MountNS: checktest.HostMountNS, Root: "/hostview"})
+	fs.Process(checktest.FakeProcess{PID: 30, Comm: "p", ExeContent: "evil", MountNS: checktest.ContainerMountNS, Root: checktest.ContainerRoot})
+	return fs
+}
+
+// A file mounted over a path in a private mount namespace, or one that
+// exists only there, is not the scanned root's file.
+func TestShadowed(t *testing.T) {
+	fs := shadowFS(t)
+	fs.File("/hostview/usr/lib/same", "x", 0o644)
+	ctx := fs.Context()
+	c := ctx.Proc.Containers(ctx.Root)
+	if c.Foreign(20) || !c.OwnMounts(20) {
+		t.Fatalf("pid 20: Foreign=%v OwnMounts=%v", c.Foreign(20), c.OwnMounts(20))
+	}
+	for _, tc := range []struct {
+		pid  int
+		p    string
+		want bool
+	}{
+		{20, "/usr/lib/libz.so.1", true},   // mounted over
+		{20, "/usr/lib/libonly.so", true},  // only in the namespace
+		{20, "/usr/lib/missing.so", false}, // nowhere: nothing to compare
+		{10, "/usr/lib/libz.so.1", false},  // host namespace: its view is the root
+		{30, "/usr/lib/libz.so.1", false},  // a container is judged as one
+		{99, "/usr/lib/libz.so.1", false},  // no such process
+	} {
+		if got := c.Shadowed(tc.pid, tc.p); got != tc.want {
+			t.Errorf("Shadowed(%d, %s) = %v", tc.pid, tc.p, got)
+		}
+	}
+	if !c.ExeShadowed(20, "/usr/lib/libz.so.1") {
+		t.Error("ExeShadowed: a program that is not the root's file at its path")
+	}
+	if c.ExeShadowed(10, "/usr/lib/libz.so.1") || c.ExeShadowed(30, "/usr/lib/libz.so.1") {
+		t.Error("ExeShadowed outside a private mount namespace on the host root")
+	}
+}
+
+// The same file seen through the process's root is not shadowed.
+func TestNotShadowed(t *testing.T) {
+	fs := checktest.NewFS(t)
+	fs.File("/usr/lib/libz.so.1", "zlib", 0o644)
+	fs.Process(checktest.FakeProcess{PID: 1, Comm: "systemd", Exe: "/usr/lib/systemd/systemd", MountNS: checktest.HostMountNS, Root: "/"})
+	fs.Process(checktest.FakeProcess{PID: 20, Comm: "p", Exe: "/usr/bin/p", MountNS: checktest.SandboxMountNS, Root: "/"})
+	ctx := fs.Context()
+	if ctx.Proc.Containers(ctx.Root).Shadowed(20, "/usr/lib/libz.so.1") {
+		t.Error("the root's own file is shadowed")
+	}
+}

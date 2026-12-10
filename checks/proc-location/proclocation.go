@@ -82,13 +82,12 @@ type item struct {
 
 // run holds the state of one Run.
 type run struct {
-	ctx    *check.Context
-	byPID  map[int]*sysview.Process
-	items  map[string]*item
-	self   selfID
-	refNS  string
-	nsMemo map[int]string
-	homes  []string // home directories, see classify
+	ctx   *check.Context
+	byPID map[int]*sysview.Process
+	items map[string]*item
+	self  selfID
+	cont  *sysview.Containers
+	homes []string // home directories, see classify
 }
 
 // Run looks at every live process.
@@ -100,8 +99,8 @@ func (Check) Run(ctx *check.Context) ([]check.Finding, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list processes: %w", err)
 	}
-	r := &run{ctx: ctx, byPID: map[int]*sysview.Process{}, items: map[string]*item{}, self: selfInfo(ctx), nsMemo: map[int]string{}, homes: homeDirs(ctx)}
-	r.refNS = r.mountNS(1)
+	r := &run{ctx: ctx, byPID: map[int]*sysview.Process{}, items: map[string]*item{}, self: selfInfo(ctx), homes: homeDirs(ctx)}
+	r.cont = ctx.Proc.Containers(ctx.Root)
 	for _, p := range procs {
 		r.byPID[p.PID] = p
 	}
@@ -124,6 +123,7 @@ func (Check) Run(ctx *check.Context) ([]check.Finding, error) {
 		if r.location(p) {
 			continue
 		}
+		r.shadowed(p)
 		r.script(p)
 		r.unowned(p)
 	}
@@ -270,8 +270,9 @@ const maxShebang = 256
 // argument, script, ...]; the script must be in a temporary or hidden place
 // and its first line must name exactly argv[0] (and argv[1]), so a program
 // that merely has such a file open or as an argument (an editor, cat) is
-// not taken for it. Processes in containers are skipped, because their
-// files would be read through /proc/PID/root.
+// not taken for it. Processes in containers are skipped; a sandboxed
+// service's script is read through /proc/PID/root, so a private /tmp does
+// not hide it.
 func (r *run) shebang(p *sysview.Process) (interp, script string) {
 	if len(p.Cmdline) < 2 || r.foreign(p) {
 		return "", ""
@@ -281,7 +282,7 @@ func (r *run) shebang(p *sysview.Process) (interp, script string) {
 		if !strings.HasPrefix(s, "/") || r.place(p, path.Clean(s)) == placeNormal {
 			continue
 		}
-		if line, ok := r.firstLine(path.Clean(s)); ok && shebangRun(line, p.Cmdline, i) {
+		if line, ok := r.firstLine(p, path.Clean(s)); ok && shebangRun(line, p.Cmdline, i) {
 			return path.Base(p.Exe), s
 		}
 	}
@@ -312,9 +313,15 @@ func shebangRun(line string, argv []string, i int) bool {
 }
 
 // firstLine reads the first line of guest file p (at most maxShebang
-// bytes) from the scanned root.
-func (r *run) firstLine(p string) (string, bool) {
-	f, err := r.ctx.Root.Open(p)
+// bytes) as process pr sees it.
+func (r *run) firstLine(pr *sysview.Process, p string) (string, bool) {
+	var f *os.File
+	var err error
+	if r.cont.OwnMounts(pr.PID) {
+		f, err = r.ctx.Proc.OpenInRoot(pr.PID, p)
+	} else {
+		f, err = r.ctx.Root.Open(p)
+	}
 	if err != nil {
 		return "", false
 	}
@@ -438,10 +445,11 @@ func interpreter(p *sysview.Process) string {
 }
 
 // isFile reports whether guest path p is a regular file, as seen by process
-// pr (through its root when it lives in another mount namespace).
+// pr (through /proc/PID/root when it has its own mount namespace: a
+// container, or a service with a private /tmp).
 func (r *run) isFile(pr *sysview.Process, p string) bool {
-	if r.foreign(pr) {
-		st, err := os.Stat(r.ctx.Proc.File(strconv.Itoa(pr.PID) + "/root" + p))
+	if r.cont.OwnMounts(pr.PID) {
+		st, err := r.ctx.Proc.ProcRoot(pr.PID).Stat(p)
 		return err == nil && st.Mode().IsRegular()
 	}
 	st, err := r.ctx.Root.Stat(p)
@@ -480,6 +488,27 @@ func (r *run) masquerade(p *sysview.Process) {
 		Reason:   fmt.Sprintf("The process calls itself %s like a kernel thread, but it %s (program: %s). Malware such as cryptocurrency miners disguises itself this way.", shown, ev, exe),
 		Verify:   verifyCmd(p.PID),
 		Benign:   "Very rarely legitimate; a few programs rename their processes in brackets.",
+	})
+}
+
+// shadowed reports a process on the scanned root, in its own mount
+// namespace, that sees another file at its program's path than the
+// scanned root has: something was mounted over the path (or it exists only
+// there). Its path and package then describe a file it does not run, which
+// is how a program can hide behind an ordinary packaged name (unshare -m;
+// mount --bind /tmp/m /usr/sbin/cron).
+func (r *run) shadowed(p *sysview.Process) {
+	if !strings.HasPrefix(p.Exe, "/") || !r.cont.Shadowed(p.PID, p.Exe) {
+		return
+	}
+	r.add(p, check.Finding{
+		Severity: check.Suspicious,
+		Key:      "shadowed:" + p.Exe,
+		Path:     p.Exe,
+		Title:    fmt.Sprintf("Process %s (PID %d) runs %s, but not the system's file at that path", name(p), p.PID, p.Exe),
+		Reason:   "The process has its own mount namespace, and in it another file was mounted over this path (or the path exists only there). The program it runs is therefore not the file that the system, its package database and file scanners see at " + p.Exe + ". Hiding a program behind an ordinary packaged name this way requires deliberate effort.",
+		Verify:   verifyCmd(p.PID) + "; sudo ls -liL " + check.Quote(fmt.Sprintf("/proc/%d/root%s", p.PID, p.Exe)) + " " + check.Quote(p.Exe),
+		Benign:   "Very rare: a service whose unit mounts another program over a system path (BindReadOnlyPaths=, BindPaths=, ExtensionImages=), or a sandbox such as firejail --private-bin.",
 	})
 }
 
@@ -556,8 +585,8 @@ func (r *run) findings() []check.Finding {
 func (r *run) fileFingerprint(pr *sysview.Process, p string) string {
 	var st os.FileInfo
 	var err error
-	if r.foreign(pr) {
-		st, err = os.Stat(r.ctx.Proc.File(strconv.Itoa(pr.PID) + "/root" + p))
+	if r.cont.OwnMounts(pr.PID) {
+		st, err = r.ctx.Proc.ProcRoot(pr.PID).Stat(p)
 	} else {
 		st, err = r.ctx.Root.Stat(p)
 	}
@@ -605,24 +634,8 @@ func verifyCmd(pid int) string {
 	return fmt.Sprintf("sudo ls -l /proc/%d/exe; sudo cat /proc/%d/cmdline | tr '\\0' ' '; echo", pid, pid)
 }
 
-// foreign reports whether pr runs in another mount namespace than PID 1
-// (inside a container), so its paths are not paths of the scanned root.
-func (r *run) foreign(pr *sysview.Process) bool {
-	if r.refNS == "" {
-		return false
-	}
-	ns := r.mountNS(pr.PID)
-	return ns != "" && ns != r.refNS
-}
-
-func (r *run) mountNS(pid int) string {
-	if ns, ok := r.nsMemo[pid]; ok {
-		return ns
-	}
-	l, err := os.Readlink(r.ctx.Proc.File(strconv.Itoa(pid) + "/ns/mnt"))
-	if err != nil {
-		l = ""
-	}
-	r.nsMemo[pid] = l
-	return l
-}
+// foreign reports whether pr runs in a container (another root file
+// system), so its paths are not paths of the scanned root. A service in its
+// own mount namespace with the host's root (systemd sandboxing) is not
+// foreign; see sysview.Containers.
+func (r *run) foreign(pr *sysview.Process) bool { return r.cont.Foreign(pr.PID) }

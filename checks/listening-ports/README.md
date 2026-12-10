@@ -39,7 +39,20 @@ daemon) and is not counted as a listener.
 | Suspicious | socat renamed to something else (recognised by its `TCP-LISTEN:` and `EXEC:` addresses), or any listener started with a shell as the program to run for connections (`-e /bin/sh`, `--exec=/bin/bash`, `--sh-exec`) | A bind shell built with a renamed tool. |
 | Suspicious | The listening program has no file on disk (`/memfd:…`) | Fileless malware. |
 | Suspicious | The listening program is in `/etc`, `/dev` or `/boot` and no package owns it | Programs are never kept there; Kinsing runs as `/etc/kinsing`. |
+| Suspicious | A process in its own mount namespace on the host's root listens, and its program is not the system's file at the same path (another file was mounted over it there; compared by device and inode) | The system's file and its package describe a program that is not running; backdoors can hide behind an ordinary name this way. |
 | Suspicious | The listening program is in a system directory (`/usr/bin`, `/usr/sbin`, `/usr/lib*`, ...) but no package owns it | Backdoors hide under ordinary names. Only when a package database was found; never for processes inside containers (their paths are not host paths). |
+
+A process counts as in a container only when it has its own mount namespace
+and its root directory (`/proc/PID/root`, by device and inode) differs from
+PID 1's and the scanned root's. A service that systemd sandboxes
+(`PrivateTmp=`, `ProtectSystem=`, ...) runs in its own mount namespace on the
+host's root and is judged like any host process (see
+[docs/offline.md](../../docs/offline.md#containers-on-the-server)). Such a
+process can mount other files over packaged paths in its namespace, so a
+script it runs counts as packaged (no Review for an interpreter listening
+on the network) only when the file it sees is the scanned root's file at
+that path (same device and inode), and the `package` evidence is left out
+when its program is not the scanned root's file.
 
 Titles state facts in neutral words ("TCP port 3300 is open to the
 network; the program is a script interpreter (node)"); why that may

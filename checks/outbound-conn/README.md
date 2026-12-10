@@ -30,6 +30,17 @@ line.
    `-a rx/0`, `--coin monero`, ...), which also catches miners that read
    their pool from a configuration file.
 
+For processes in containers, "not owned by any package" is not judged
+(their files are the container image's). A process counts as in a container only when it has its own mount namespace
+and its root directory (`/proc/PID/root`, by device and inode) differs from
+PID 1's and the scanned root's. A service that systemd sandboxes
+(`PrivateTmp=`, `ProtectSystem=`, ...) runs in its own mount namespace on the
+host's root and is judged like any host process (see
+[docs/offline.md](../../docs/offline.md#containers-on-the-server)). When
+such a process sees another file at its program's path than the scanned
+root has (mounted over it in its namespace; compared by device and inode),
+that counts as a miner indicator like an unpackaged program.
+
 spoor never resolves pool names: a DNS lookup of a pool domain would itself
 trigger abuse alerts at some hosting providers.
 

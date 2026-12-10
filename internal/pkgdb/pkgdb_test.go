@@ -105,6 +105,11 @@ func TestDpkg(t *testing.T) {
 	if n := db.Packages(); n != 7 {
 		t.Errorf("Packages = %d, want 7 (not-installed excluded)", n)
 	}
+	for name, want := range map[string]bool{"coreutils": true, "libc6": true, "removed": false, "gone": false, "nosuch": false} {
+		if got := db.Installed(name); got != want {
+			t.Errorf("Installed(%s) = %v, want %v", name, got, want)
+		}
+	}
 	cases := []struct {
 		path   string
 		status Status

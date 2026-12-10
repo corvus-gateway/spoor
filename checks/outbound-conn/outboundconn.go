@@ -82,10 +82,9 @@ type conn struct {
 
 // run is the state of one Run.
 type run struct {
-	ctx    *check.Context
-	procs  map[int]*sysview.Process
-	refNS  string
-	nsMemo map[int]string
+	ctx   *check.Context
+	procs map[int]*sysview.Process
+	cont  *sysview.Containers
 }
 
 // Run looks at live connections and process command lines.
@@ -93,8 +92,8 @@ func (Check) Run(ctx *check.Context) ([]check.Finding, error) {
 	if ctx.Proc == nil {
 		return nil, nil
 	}
-	r := &run{ctx: ctx, procs: map[int]*sysview.Process{}, nsMemo: map[int]string{}}
-	r.refNS = r.mountNS(1)
+	r := &run{ctx: ctx, procs: map[int]*sysview.Process{}}
+	r.cont = ctx.Proc.Containers(ctx.Root)
 	var out []check.Finding
 	seen := map[int]bool{} // PIDs already reported with a connection
 	socks, err := ctx.Proc.Sockets()
@@ -267,6 +266,8 @@ func (r *run) markers(p *sysview.Process) []string {
 		why = append(why, "it runs from a hidden directory")
 	case p.ExeDeleted:
 		why = append(why, "its program file was deleted after it started")
+	case r.cont.Shadowed(p.PID, exe):
+		why = append(why, "its program is not the system's file at that path (another file was mounted over it in the process's own mount namespace)")
 	case !r.foreign(p) && r.ctx.Pkg.Known() && !r.ctx.Pkg.Owned(exe) && r.exists(exe):
 		why = append(why, "no installed package owns its program")
 	}
@@ -422,27 +423,11 @@ func (r *run) exists(p string) bool {
 	return err == nil && st.Mode().IsRegular()
 }
 
-// foreign reports whether pr runs in another mount namespace than PID 1
-// (a container), so its paths are not paths of the scanned root.
-func (r *run) foreign(pr *sysview.Process) bool {
-	if r.refNS == "" {
-		return false
-	}
-	ns := r.mountNS(pr.PID)
-	return ns != "" && ns != r.refNS
-}
-
-func (r *run) mountNS(pid int) string {
-	if ns, ok := r.nsMemo[pid]; ok {
-		return ns
-	}
-	l, err := os.Readlink(r.ctx.Proc.File(strconv.Itoa(pid) + "/ns/mnt"))
-	if err != nil {
-		l = ""
-	}
-	r.nsMemo[pid] = l
-	return l
-}
+// foreign reports whether pr runs in a container (another root file
+// system), so its paths are not paths of the scanned root. A service in its
+// own mount namespace with the host's root (systemd sandboxing) is not
+// foreign; see sysview.Containers.
+func (r *run) foreign(pr *sysview.Process) bool { return r.cont.Foreign(pr.PID) }
 
 func remoteList(m map[netip.AddrPort]string) string {
 	var s []string

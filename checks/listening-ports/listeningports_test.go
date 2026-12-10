@@ -385,3 +385,71 @@ func TestVersionedSocatName(t *testing.T) {
 		t.Errorf("a socat copy under another name is still called renamed: %q", k.Title)
 	}
 }
+
+// A systemd service with PrivateTmp= (its own mount namespace, the host's
+// root) is judged like any host process: an unpackaged listener in
+// /usr/sbin stays Suspicious. A real container's program (its own root
+// file system) is not compared with the host's packages.
+func TestSandboxedServiceIsHost(t *testing.T) {
+	fs := base(t)
+	fs.Namespace(1, checktest.HostMountNS, "/")
+	fs.File("/usr/sbin/backupd", "\x7fELF", 0o755)
+	fs.Process(checktest.FakeProcess{PID: 800, PPID: 1, Comm: "backupd", Cmdline: []string{"/usr/sbin/backupd"}, Exe: "/usr/sbin/backupd", Sockets: []uint64{3000}, MountNS: checktest.SandboxMountNS, Root: "/"})
+	fs.Process(checktest.FakeProcess{PID: 801, PPID: 1, Comm: "appd", Cmdline: []string{"/usr/sbin/appd"}, Exe: "/usr/sbin/appd", Sockets: []uint64{3001}, MountNS: checktest.ContainerMountNS, Root: checktest.ContainerRoot})
+	fs.File(checktest.ContainerRoot+"/usr/sbin/appd", "\x7fELF", 0o755)
+	fs.ProcFile("net/tcp", netFile(sock{"0.0.0.0:22", "", "0A", 1001}, sock{"0.0.0.0:9000", "", "0A", 3000}, sock{"0.0.0.0:9001", "", "0A", 3001}))
+	got := checktest.Run(t, Check{}, fs.Context())
+	f := checktest.Want(t, got, check.Suspicious, "tcp/9000 /usr/sbin/backupd")
+	if f.Evidence["container"] != "" {
+		t.Errorf("sandboxed service marked as container: %v", f.Evidence)
+	}
+	c := checktest.Want(t, got, check.Info, "tcp/9001 /usr/sbin/appd")
+	if c.Severity != check.Info || !strings.HasPrefix(c.Evidence["container"], "yes") {
+		t.Errorf("container listener: %+v", c)
+	}
+}
+
+// A process in its own mount namespace on the host root can mount its own
+// script over a packaged one (unshare -m; mount --bind /tmp/bd.py
+// /usr/bin/salt-master). The packaged file in the scanned root must not
+// excuse the interpreter listening on the network, nor lend it a package
+// name. PID 1's root is the guest directory /hostview here, standing in for
+// what the namespace shows.
+func TestSandboxedShadowedScript(t *testing.T) {
+	fs := base(t)
+	fs.Namespace(1, checktest.HostMountNS, "/hostview")
+	fs.File("/usr/bin/salt-master", "#!/usr/bin/python3\n", 0o755).Owned("/usr/bin/salt-master", "salt-master", "")
+	fs.File("/hostview/usr/bin/salt-master", "#!/usr/bin/python3\nimport pty\n", 0o755)
+	fs.Process(checktest.FakeProcess{PID: 712, PPID: 1, Comm: "salt-master", Cmdline: []string{"/usr/bin/python3", "/usr/bin/salt-master"}, Exe: "/usr/bin/python3.11", Sockets: []uint64{2012}, MountNS: checktest.SandboxMountNS, Root: "/hostview"})
+	fs.ProcFile("net/tcp", netFile(sock{"0.0.0.0:22", "", "0A", 1001}, sock{"0.0.0.0:4505", "", "0A", 2012}))
+	got := checktest.Run(t, Check{}, fs.Context())
+	f := checktest.Want(t, got, check.Review, "tcp/4505 /usr/bin/python3.11")
+	if f.Evidence["container"] != "" {
+		t.Errorf("sandboxed process marked as container: %v", f.Evidence)
+	}
+
+	// The same service running the packaged script itself stays Info.
+	fs2 := base(t)
+	fs2.Namespace(1, checktest.HostMountNS, "/")
+	fs2.File("/usr/bin/salt-master", "#!/usr/bin/python3\n", 0o755).Owned("/usr/bin/salt-master", "salt-master", "")
+	fs2.Process(checktest.FakeProcess{PID: 712, PPID: 1, Comm: "salt-master", Cmdline: []string{"/usr/bin/python3", "/usr/bin/salt-master"}, Exe: "/usr/bin/python3.11", Sockets: []uint64{2012}, MountNS: checktest.SandboxMountNS, Root: "/"})
+	fs2.ProcFile("net/tcp", netFile(sock{"0.0.0.0:22", "", "0A", 1001}, sock{"0.0.0.0:4505", "", "0A", 2012}))
+	got = checktest.Run(t, Check{}, fs2.Context())
+	checktest.Want(t, got, check.Info, "tcp/4505 /usr/bin/python3.11")
+}
+
+// A sandboxed process that mounted its own program over a packaged one and
+// listens on the network is Suspicious.
+func TestSandboxedShadowedProgram(t *testing.T) {
+	fs := base(t)
+	fs.Namespace(1, checktest.HostMountNS, "/hostview")
+	fs.File("/usr/sbin/rsyslogd", "\x7fELF rsyslogd", 0o755).Owned("/usr/sbin/rsyslogd", "rsyslog", "")
+	fs.File("/hostview/usr/sbin/rsyslogd", "\x7fELF backdoor", 0o755)
+	fs.Process(checktest.FakeProcess{PID: 800, PPID: 1, Comm: "rsyslogd", Cmdline: []string{"/usr/sbin/rsyslogd"}, Exe: "/usr/sbin/rsyslogd", Sockets: []uint64{3000}, MountNS: checktest.SandboxMountNS, Root: "/hostview"})
+	fs.ProcFile("net/tcp", netFile(sock{"0.0.0.0:22", "", "0A", 1001}, sock{"0.0.0.0:31337", "", "0A", 3000}))
+	got := checktest.Run(t, Check{}, fs.Context())
+	f := checktest.Want(t, got, check.Suspicious, "tcp/31337 /usr/sbin/rsyslogd")
+	if f.Evidence["package"] != "" {
+		t.Errorf("package named for a program that is not the system's file: %v", f.Evidence)
+	}
+}

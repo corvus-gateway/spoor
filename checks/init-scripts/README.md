@@ -34,6 +34,7 @@ and trimmed before the heuristics run.
 | `rc.local` with commands but not executable | Info | systemd does not run it until it is made executable. Strong hits stay Suspicious. |
 | `rc.local` that is a compiled program | Review | |
 | An init script no package installed | Review | |
+| ... but it is a known vendor init script: its exact path is listed, it is an exact copy of the packaged file its install script copies it from (the template), that template is an unchanged file of the required package (verified against the package database), the package is fully installed, and the copy is a regular file (not a link) with the template's owner that group and others cannot write. The list is a fixed set of exact paths (`internal/pkgdb/vendor.go`), never a name pattern; today: Oracle Cloud's `unified-monitoring-agent` (`/etc/init.d/unified-monitoring-agent`, `/usr/sbin/unified-monitoring-agent-gem`, copied from `/opt/unified-monitoring-agent/...`). | Info | Listed so that changes are noticed. Any difference, a missing or changed template, or the package not installed makes it Review again; a strong hit stays Suspicious. |
 | A packaged init script that is not a configuration file and changed | Review | |
 | A packaged init script that is a configuration file (Debian) and was edited, without heuristic hits | Info | Allowed edit; listed so that further changes are noticed. A weak hit makes it Review. |
 | `rc.local` or an init script over 16 MiB | Review | Not checked. |

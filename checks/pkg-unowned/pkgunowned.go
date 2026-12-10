@@ -478,6 +478,17 @@ func (Check) finding(ctx *check.Context, cd candidate, localDiv map[string]strin
 		f.Benign = "Vendor packages that create launcher scripts in /usr/bin or /usr/sbin during installation."
 		ev["interpreter_package"] = pkg
 	}
+	if v, ok := pkgdb.VendorCopy(ctx.Pkg, ctx.Root, cd.path); ok && !hidden && !cd.elf {
+		// A known vendor script that its package's install script copies
+		// from the package's own unchanged files. Strong heuristic hits
+		// and known-malware hashes below still override this.
+		f.Severity = check.Info
+		f.Title = fmt.Sprintf("Script %s of the %s (copied by package %s)", cd.path, v.Vendor, v.Package)
+		f.Reason = "No package lists this path, but it is an exact copy of " + v.Template + ", an unchanged file of the installed package " +
+			v.Package + ", whose install script copies it here. Listed so that changes are noticed."
+		f.Benign = "Installed by the " + v.Vendor + "."
+		ev["vendor"], ev["package"], ev["copy_of"] = v.Vendor, v.Package, v.Template
+	}
 	if hidden {
 		f.Severity = check.Suspicious
 		dirWhat := "program"

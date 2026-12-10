@@ -384,12 +384,14 @@ func keyFinding(kf keyFile, kind accountKind, who string, acct *sysview.User, k 
 	if k.Command != "" {
 		f.Title += ", forced command: " + heur.Truncate(k.Command, 40)
 		ev["command"] = heur.Truncate(k.Command, 120)
-		if cloudStub(k) {
+		if user, disabled, ok := cloudStub(k); ok && stubOptionsSafe(k) {
 			// The key can only print "Please login as ..." and exit: a
-			// cloud image's way to turn root logins away.
+			// cloud image's way to turn root (or opc, ...) logins away.
 			f.Severity = check.Info
-			f.Benign = "Cloud images (cloud-init disable_root) copy the default user's key to root this way."
-			reasons = []string{"This key only prints \"Please login as the user ... rather than the user root\" and disconnects, so it cannot be used to log in."}
+			f.Benign = "Cloud images (cloud-init disable_root) copy the default user's key to root, or to another account they turn away, this way."
+			reasons = []string{fmt.Sprintf("This key only prints \"Please login as the user %s rather than the user %s\" and disconnects, and port forwarding is disabled, so it cannot be used to log in or open tunnels.", user, disabled)}
+		} else if ok {
+			reasons = append(reasons, "The forced command is cloud-init's stub that only prints a message and disconnects, but the key's options do not disable port forwarding (or enable something else), so it can still be used to open tunnels.")
 		} else if tempOrStrong(k.Command) {
 			f.Severity = check.Suspicious
 			reasons = append(reasons, "The key forces a command that "+commandWhy(k.Command)+".")
@@ -428,14 +430,51 @@ func keyFinding(kf keyFile, kind accountKind, who string, acct *sysview.User, k 
 	return f
 }
 
-// cloudStubRe matches the forced command cloud-init puts on root's key when
-// root logins are disabled (disable_root: true).
-var cloudStubRe = regexp.MustCompile(`^echo 'Please login as the user "[A-Za-z0-9._-]+" rather than the user "root".';echo;sleep 10;exit 142$`)
+// cloudStubRe matches the forced command cloud-init puts on the key of the
+// account it turns away (disable_root: true; usually root, on Oracle Cloud
+// Ubuntu also opc). Its disable_root_opts are
+//
+//	no-port-forwarding,no-agent-forwarding,no-X11-forwarding,command="echo 'Please login as the user \"$USER\" rather than the user \"$DISABLE_USER\".';echo;sleep 10;exit 142"
+//
+// Both names are account names (letters, digits, ".", "_", "-"; at most
+// 32 characters), so no quote or shell operator can slip in.
+var cloudStubRe = regexp.MustCompile(`^echo 'Please login as the user "([A-Za-z0-9._][A-Za-z0-9._-]{0,31})" rather than the user "([A-Za-z0-9._][A-Za-z0-9._-]{0,31})".';echo;sleep 10;exit 142$`)
 
-// cloudStub reports whether a key only carries cloud-init's "please log in
-// as the default user" command and nothing that could change that.
-func cloudStub(k Key) bool {
-	return cloudStubRe.MatchString(k.Command) && len(k.Environment) == 0 && !k.CertAuthority
+// cloudStub reports whether a key's forced command is exactly cloud-init's
+// "please log in as the default user" stub, with no environment= or
+// cert-authority option that could change what the key does, and returns
+// the two account names.
+func cloudStub(k Key) (user, disabled string, ok bool) {
+	m := cloudStubRe.FindStringSubmatch(k.Command)
+	if m == nil || len(k.Environment) != 0 || k.CertAuthority {
+		return "", "", false
+	}
+	return m[1], m[2], true
+}
+
+// stubSafeOptions are the options a cloud-init stub key may carry. A
+// forced command does not stop "ssh -N -L/-R/-D": port forwarding must be
+// off (no-port-forwarding, or restrict), and nothing may turn it back on
+// (port-forwarding, permitopen, permitlisten, tunnel).
+var stubSafeOptions = map[string]bool{
+	"command": true, "no-port-forwarding": true, "no-agent-forwarding": true,
+	"no-x11-forwarding": true, "no-pty": true, "no-user-rc": true,
+	"restrict": true, "from": true,
+}
+
+// stubOptionsSafe reports whether a stub key's options disable port
+// forwarding and enable nothing else.
+func stubOptionsSafe(k Key) bool {
+	off := false
+	for _, n := range k.OptionNames {
+		if !stubSafeOptions[n] {
+			return false
+		}
+		if n == "no-port-forwarding" || n == "restrict" {
+			off = true
+		}
+	}
+	return off
 }
 
 // oddKeyLocation reports whether a key file is in a temporary directory or
@@ -639,6 +678,7 @@ type Key struct {
 	Environment   []string // environment= values
 	From          string   // from= value
 	CertAuthority bool
+	OptionNames   []string // every option name, lower case, in order
 }
 
 // ParseLine parses an authorized_keys line (not a comment or blank).
@@ -708,6 +748,7 @@ func (k *Key) parseOptions(opts string) error {
 	for _, o := range splitOptions(opts) {
 		name, val, hasVal := strings.Cut(o, "=")
 		name = strings.ToLower(name)
+		k.OptionNames = append(k.OptionNames, name)
 		if hasVal {
 			val = unquote(val)
 		}

@@ -628,8 +628,12 @@ type procUse struct {
 	lib   string
 	pids  []int
 	comms []string
-	other bool // some process runs in another mount namespace (container)
-	host  bool // some process runs in the host's mount namespace
+	other bool // some process runs in a container (another root file system)
+	host  bool // some process runs on the scanned system (possibly sandboxed)
+	// shadowedPID, when not 0, is a process on the scanned system with its
+	// own mount namespace that sees another file at lib than the scanned
+	// root has (something was mounted over it there).
+	shadowedPID int
 }
 
 // processes reads the environment of every running process.
@@ -639,7 +643,7 @@ func (r *run) processes() {
 		r.ctx.Note("ld-preload: cannot list processes: %v", err)
 		return
 	}
-	hostNS, _ := os.Readlink(r.ctx.Proc.File("1/ns/mnt"))
+	cont := r.ctx.Proc.Containers(r.ctx.Root)
 	uses := map[string]*procUse{}
 	denied := 0
 	for _, pid := range pids {
@@ -653,15 +657,14 @@ func (r *run) processes() {
 			}
 			continue
 		}
-		var ns string
-		nsRead := false
+		foreign, nsRead := false, false
 		for _, kv := range bytes.Split(b, []byte{0}) {
 			name, val, ok := strings.Cut(string(kv), "=")
 			if !ok || (name != "LD_PRELOAD" && name != "LD_AUDIT") {
 				continue
 			}
 			if !nsRead {
-				ns, _ = os.Readlink(r.ctx.Proc.File(strconv.Itoa(pid) + "/ns/mnt"))
+				foreign = cont.Foreign(pid)
 				nsRead = true
 			}
 			for _, l := range splitLibs(val) {
@@ -677,10 +680,13 @@ func (r *run) processes() {
 						u.comms = append(u.comms, pr.Comm)
 					}
 				}
-				if hostNS != "" && ns != "" && ns != hostNS {
+				if foreign {
 					u.other = true
 				} else {
 					u.host = true
+					if u.shadowedPID == 0 && strings.HasPrefix(l, "/") && !strings.Contains(l, "$") && cont.Shadowed(pid, l) {
+						u.shadowedPID = pid
+					}
 				}
 			}
 		}
@@ -728,6 +734,16 @@ func (r *run) procFinding(u *procUse) check.Finding {
 	}
 	if !u.host {
 		ev["container"] = "yes"
+	}
+	if u.shadowedPID != 0 {
+		// The scanned root's file (and its package) says nothing about
+		// the library these programs load, so its evidence is not shown.
+		ev["shadowed"] = "yes (PID " + strconv.Itoa(u.shadowedPID) + " sees another file at this path than the system has)"
+		f.Severity = check.Suspicious
+		f.Reason = u.name + " forces this library into the listed programs, and the file they load is not the system's file at that path: it was mounted over the path (or exists only) in the programs' own mount namespace, which hides it from checks of the system's files."
+		f.Benign = "Very rare: a service whose unit mounts another library over a system path (BindReadOnlyPaths=) and preloads it."
+		f.Verify += "; sudo ls -liL " + check.Quote(fmt.Sprintf("/proc/%d/root%s", u.shadowedPID, u.lib)) + " " + check.Quote(u.lib)
+		return f
 	}
 	l := r.judge(u.lib)
 	for k, v := range l.evidence() {

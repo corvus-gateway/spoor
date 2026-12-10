@@ -18,6 +18,7 @@ import (
 	systemdunits "github.com/corvus-gateway/spoor/checks/systemd-units"
 	"github.com/corvus-gateway/spoor/internal/check"
 	"github.com/corvus-gateway/spoor/internal/heur"
+	"github.com/corvus-gateway/spoor/internal/pkgdb"
 	"github.com/corvus-gateway/spoor/internal/sysview"
 )
 
@@ -304,6 +305,13 @@ func initScript(ctx *check.Context, p string) (check.Finding, bool) {
 	if s.hitLine != "" {
 		f.Evidence["line"] = systemdunits.Evidence(s.hitLine)
 	}
+	// A known vendor init script that its package's install script copied
+	// from the package's own unchanged files (never a compiled program).
+	var v pkgdb.VendorFile
+	vendorOK := false
+	if own == systemdunits.OwnNone && !s.binary {
+		v, vendorOK = pkgdb.VendorCopy(ctx.Pkg, ctx.Root, p)
+	}
 	switch {
 	case level == heur.Strong:
 		f.Severity = check.Suspicious
@@ -316,6 +324,12 @@ func initScript(ctx *check.Context, p string) (check.Finding, bool) {
 		f.Reason = "The script differs from what package " + pkg + " installed. A changed init script can start an intruder's program as root at boot."
 		f.Benign = "A manual edit by an administrator, or a damaged package; reinstalling the package restores it."
 		f.Verify = systemdunits.VerifyPkgCmd(ctx, p, pkg) + "; " + f.Verify
+	case own == systemdunits.OwnNone && vendorOK:
+		f.Evidence["vendor"], f.Evidence["package"], f.Evidence["copy_of"] = v.Vendor, v.Package, v.Template
+		f.Severity = check.Info
+		f.Title = "Init script " + p + " of the " + v.Vendor + " (copied by package " + v.Package + ")"
+		f.Reason = "No package lists this path, but it is an exact copy of " + v.Template + ", an unchanged file of the installed package " + v.Package + ", whose install script copies it here. Listed so that changes are noticed."
+		f.Benign = "Installed by the " + v.Vendor + "."
 	case own == systemdunits.OwnNone:
 		f.Severity = check.Review
 		f.Title = "Init script " + p + " was not installed by a package"

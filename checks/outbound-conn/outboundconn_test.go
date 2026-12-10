@@ -206,3 +206,42 @@ func FuzzPoolRefs(f *testing.F) {
 		r.poolRefs(strings.Split(s, "\x00"))
 	})
 }
+
+// A systemd service with PrivateTmp= (its own mount namespace, the host's
+// root) is judged like a host process: an unpackaged program connected to
+// a mining port is Suspicious. The same in a real container (its own root
+// file system) stays Review.
+func TestSandboxedServiceIsHost(t *testing.T) {
+	fs := base(t)
+	fs.Namespace(1, checktest.HostMountNS, "/")
+	fs.File("/usr/local/bin/syncd", "\x7fELF", 0o755)
+	fs.Process(checktest.FakeProcess{PID: 300, PPID: 1, Comm: "syncd", Cmdline: []string{"/usr/local/bin/syncd"}, Exe: "/usr/local/bin/syncd", Sockets: []uint64{30}, MountNS: checktest.SandboxMountNS, Root: "/"})
+	fs.File(checktest.ContainerRoot+"/usr/local/bin/appd", "\x7fELF", 0o755)
+	fs.Process(checktest.FakeProcess{PID: 301, PPID: 1, Comm: "appd", Cmdline: []string{"/usr/local/bin/appd"}, Exe: "/usr/local/bin/appd", Sockets: []uint64{31}, MountNS: checktest.ContainerMountNS, Root: checktest.ContainerRoot})
+	fs.ProcFile("net/tcp", netFile(sock{"10.0.0.2:51000", "203.0.113.5:3333", "01", 30}, sock{"10.0.0.2:51001", "203.0.113.5:3333", "01", 31}))
+	got := checktest.Run(t, Check{}, fs.Context())
+	f := checktest.Want(t, got, check.Suspicious, "conn:/usr/local/bin/syncd port 3333")
+	if f.Evidence["container"] != "" {
+		t.Errorf("sandboxed service marked as container: %v", f.Evidence)
+	}
+	c := checktest.Want(t, got, check.Review, "conn:/usr/local/bin/appd port 3333")
+	if !strings.HasPrefix(c.Evidence["container"], "yes") {
+		t.Errorf("container evidence: %v", c.Evidence)
+	}
+}
+
+// A process in its own mount namespace on the host root that mounted its
+// own program over a packaged one (unshare -m; mount --bind /tmp/xmrig
+// /usr/bin/rsync) and connects to a mining port looks like a miner: the
+// packaged path does not vouch for what it runs. PID 1's root is the guest
+// directory /hostview here, standing in for what the namespace shows.
+func TestSandboxedShadowedProgram(t *testing.T) {
+	fs := base(t)
+	fs.Namespace(1, checktest.HostMountNS, "/hostview")
+	fs.File("/usr/bin/rsync", "\x7fELF rsync", 0o755).Owned("/usr/bin/rsync", "rsync", "")
+	fs.File("/hostview/usr/bin/rsync", "\x7fELF xmrig", 0o755)
+	fs.Process(checktest.FakeProcess{PID: 300, PPID: 1, Comm: "rsync", Cmdline: []string{"/usr/bin/rsync"}, Exe: "/usr/bin/rsync", Sockets: []uint64{30}, MountNS: checktest.SandboxMountNS, Root: "/hostview"})
+	fs.ProcFile("net/tcp", netFile(sock{"10.0.0.2:51000", "203.0.113.5:3333", "01", 30}))
+	got := checktest.Run(t, Check{}, fs.Context())
+	checktest.Want(t, got, check.Suspicious, "conn:/usr/bin/rsync port 3333")
+}

@@ -3,6 +3,7 @@ package sshkeys
 import (
 	"encoding/base64"
 	"os"
+	"path"
 	"strconv"
 	"strings"
 	"syscall"
@@ -35,7 +36,9 @@ const passwd = "root:x:0:0:root:/root:/bin/bash\n" +
 	"rhnobody:x:65533:65533:Kernel Overflow User:/:/sbin/nologin\n" +
 	"alice:x:1000:1000:Alice:/home/alice:/bin/bash\n" +
 	"operator:x:11:0:operator:/root:/sbin/nologin\n" +
-	"upload:x:1001:1001::/home/upload:/usr/sbin/nologin\n"
+	"upload:x:1001:1001::/home/upload:/usr/sbin/nologin\n" +
+	"ubuntu:x:1002:1002:Ubuntu:/home/ubuntu:/bin/bash\n" +
+	"opc:x:1003:1003::/home/opc:/bin/bash\n"
 
 func newFS(t *testing.T) *checktest.FS {
 	fs := checktest.NewFS(t)
@@ -368,4 +371,57 @@ func TestSameKeyOtherOptions(t *testing.T) {
 		t.Fatalf("want 2 findings, got:\n%s", checktest.Dump(got))
 	}
 	checktest.Want(t, got, check.Suspicious, fpEd)
+}
+
+// cloudInitStub builds a key line the way cloud-init writes it for the
+// account it turns away: its disable_root_opts with $USER and
+// $DISABLE_USER filled in. opts replaces the leading option list when
+// not "-".
+func cloudInitStub(user, disabled, opts string) string {
+	const disableRootOpts = `no-port-forwarding,no-agent-forwarding,no-X11-forwarding,command="echo 'Please login as the user \"$USER\" rather than the user \"$DISABLE_USER\".';echo;sleep 10;exit 142"`
+	o := disableRootOpts
+	if opts != "-" {
+		o = strings.Replace(o, "no-port-forwarding,no-agent-forwarding,no-X11-forwarding,", opts, 1)
+	}
+	return strings.NewReplacer("$USER", user, "$DISABLE_USER", disabled).Replace(o) + " " + keyEd + "\n"
+}
+
+// Oracle Cloud Ubuntu images turn opc away with cloud-init's stub; root's
+// stub stays Info too. Look-alikes and stubs that still allow tunnels are
+// reported.
+func TestCloudInitStub(t *testing.T) {
+	cases := []struct {
+		name, file, line string
+		sev              check.Severity
+		reason           string // substring of the reason
+		notReason        string
+	}{
+		{"opc stub", "/home/opc/.ssh/authorized_keys", cloudInitStub("ubuntu", "opc", "-"), check.Info, `rather than the user opc"`, ""},
+		{"root stub", "/root/.ssh/authorized_keys", cloudInitStub("ubuntu", "root", "-"), check.Info, `rather than the user root"`, ""},
+		{"stub with restrict", "/home/opc/.ssh/authorized_keys", cloudInitStub("ubuntu", "opc", "restrict,"), check.Info, "cannot be used", ""},
+		{"stub without no-port-forwarding", "/home/opc/.ssh/authorized_keys", cloudInitStub("ubuntu", "opc", ""), check.Review, "open tunnels", "starts a shell"},
+		{"stub with permitopen", "/home/opc/.ssh/authorized_keys", cloudInitStub("ubuntu", "opc", `no-port-forwarding,permitopen="*:*",`), check.Review, "open tunnels", ""},
+		{"stub with port-forwarding after restrict", "/home/opc/.ssh/authorized_keys", cloudInitStub("ubuntu", "opc", "restrict,port-forwarding,"), check.Review, "open tunnels", ""},
+		{"stub with environment", "/home/opc/.ssh/authorized_keys", cloudInitStub("ubuntu", "opc", `environment="X=1",no-port-forwarding,`), check.Review, "", "cannot be used"},
+		{"stub with cert-authority", "/home/opc/.ssh/authorized_keys", cloudInitStub("ubuntu", "opc", `cert-authority,no-port-forwarding,`), check.Review, "certificate authority", "cannot be used"},
+		{"different forced command", "/home/opc/.ssh/authorized_keys", `no-port-forwarding,command="echo hi;/bin/bash" ` + keyEd + "\n", check.Review, "starts a shell or chains", "cannot be used"},
+		{"injection in the user name", "/home/opc/.ssh/authorized_keys", cloudInitStub("ubuntu", `opc\".';bash;echo '\"x`, "-"), check.Review, "", "cannot be used"},
+		{"extra command after the stub", "/home/opc/.ssh/authorized_keys", strings.Replace(cloudInitStub("ubuntu", "opc", "-"), "exit 142", "exit 142;bash", 1), check.Review, "", "cannot be used"},
+		{"stub on a service account", "/var/www/.ssh/authorized_keys", cloudInitStub("ubuntu", "www-data", ""), check.Suspicious, "open tunnels", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fs := newFS(t)
+			fs.File(tc.file, tc.line, 0o600)
+			os.Chmod(fs.Host(path.Dir(tc.file)), 0o700)
+			got := checktest.Run(t, Check{}, fs.Context())
+			f := checktest.Want(t, got, tc.sev, tc.file+":"+fpEd)
+			if !strings.Contains(f.Reason, tc.reason) || (tc.notReason != "" && strings.Contains(f.Reason, tc.notReason)) {
+				t.Errorf("reason %q", f.Reason)
+			}
+			if len(got) != 1 {
+				t.Errorf("want one finding:\n%s", checktest.Dump(got))
+			}
+		})
+	}
 }

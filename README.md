@@ -33,15 +33,15 @@ If spoor helps you look after a server, a star on GitHub helps other people who 
 
 | | spoor | rkhunter, chkrootkit | AIDE, Tripwire | Wazuh, OSSEC |
 |---|:---:|:---:|:---:|:---:|
-| Judges the current state on the first run, without a baseline taken earlier | ✅ | ✅ | ❌ needs a database from a known-good state | ⚠️ rootkit and policy checks yes, file integrity no |
+| Judges the current state on the first run, without a baseline taken earlier | ✅ | ✅ rootkit checks; rkhunter's file property check needs `--propupd` first | ❌ needs a database from a known-good state | ⚠️ rootkit and policy checks yes, file integrity no |
 | Compares system files with the package database (dpkg, rpm) | ✅ | ⚠️ rkhunter optional (`PKGMGR`); chkrootkit no | ❌ its own database | ❌¹ |
 | Keeps watching and alerts about new findings | ✅ real time + daily | 🧩 cron + mail | 🧩 cron + mail | ✅ |
-| Scans a detached disk or snapshot | ✅ `--root` | ⚠️ chkrootkit `-r` | 🧩 config (`root_prefix`) | ❌ agent on the running host |
-| Setup | one command | distro package | package, then a database on a clean system | manager server + one agent per host |
+| Scans a detached disk or snapshot | ✅ `--root` | ⚠️ chkrootkit `-r`; rkhunter no | ⚠️ AIDE `root_prefix` setting; Tripwire no | ❌ runs on the live host |
+| Setup | one command | distro package | package, then a database on a clean system | Wazuh: manager server + one agent per host; OSSEC can also run alone on one host |
 | Each finding explained: why, how to check, common harmless cause | ✅ | ❌ log warnings | ❌ list of changed files | ⚠️ rule descriptions |
 
 ✅ yes · 🧩 with extra setup or another tool · ⚠️ partly · ❌ no.
-¹ Other tools as described in their own documentation, read by the spoor maintainer in December 2026; they may have changed. spoor is young (0.x) and does less in many areas: Wazuh and OSSEC also analyse logs, audit configuration and manage many hosts from one place; rkhunter and chkrootkit know the files and strings of many specific older rootkits; AIDE and Tripwire watch every file you choose, not only the places spoor knows. They work well together with spoor.
+¹ Other tools as their own documentation describes them in December 2026; they may have changed since, and corrections are welcome. spoor is young (0.x) and does less in many areas: Wazuh and OSSEC also analyse logs, audit configuration and manage many hosts from one place; rkhunter and chkrootkit know the files and strings of many specific older rootkits; AIDE and Tripwire watch every file you choose, not only the places spoor knows. They work well together with spoor.
 
 spoor is a free, open-source (Apache-2.0) **intrusion trace scanner** for people who run their
 own Linux servers but are not security experts. It looks at the places intruders leave traces
@@ -73,9 +73,10 @@ Read these first. spoor is useful within them, and misleading if you forget them
   knows. spoor never says a server is clean.
 - **Containers are seen only from the host** in 0.x: their processes and sockets, not the
   files inside their images.
-- **The known-malware hash list is small for now.** The release ships mining pool domains,
-  miner ports and one harmless self-test hash. The MalwareBazaar hash list is not bundled yet;
-  you can add your own lists in `/etc/spoor/ioc.d/` ([details](ioc/data/README.md)).
+- **No known-malware hash list is bundled yet.** The release ships mining pool domains,
+  miner ports and one harmless self-test hash; the MalwareBazaar hash list is not included
+  yet. Until it is, the Known malicious grade comes only from lists you add yourself in
+  `/etc/spoor/ioc.d/` ([details](ioc/data/README.md)).
 
 ## Project Goal
 
@@ -108,7 +109,7 @@ positive report makes spoor better.
 
 **Output and automation**
 - Text for people, colored on a terminal; `--json` for scripts, `--sarif` (SARIF 2.1.0) for code scanning dashboards
-- Interface in English or Korean (`--lang ko`)
+- Interface in English or Korean (`--lang ko`); the texts of the findings are English for now
 - `--check` / `--skip` to run a subset, `--timeout` per check
 
 **Offline and container use**
@@ -158,7 +159,8 @@ curl -fsSL https://raw.githubusercontent.com/corvus-gateway/spoor/main/scripts/r
 checks it against `checksums.txt` (and its signature, if
 [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) is installed), runs
 `spoor scan` and deletes the directory. `SPOOR_REQUIRE_COSIGN=1` refuses to run without a
-signature check; `SPOOR_VERSION=0.1.1` picks a release; `sh -s -- --json` passes options.
+signature check; `sudo SPOOR_VERSION=0.1.1 sh` picks a release; `sudo sh -s -- --json` passes
+options to `spoor scan`.
 
 ### Install a package, to keep watching
 
@@ -170,8 +172,8 @@ sudo spoor enable     # keep watching it
 
 [`install.sh`](scripts/install.sh) installs the `.deb` or `.rpm` from
 [GitHub Releases](https://github.com/corvus-gateway/spoor/releases) after the same checks, or
-the binary to `/usr/local/sbin` where there is no dpkg or rpm. Options: `--version 0.1.1`,
-`--binary`. Installing starts nothing.
+the binary to `/usr/local/sbin` where there is no dpkg or rpm. Options, after `sudo sh -s --`:
+`--version 0.1.1`, `--binary`. Installing starts nothing.
 
 ### Docker, scanning the host read-only
 

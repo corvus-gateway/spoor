@@ -52,6 +52,22 @@ func TestWrapHangingIndent(t *testing.T) {
 	}
 }
 
+func TestHangIndentLabelWithSpace(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		want int
+	}{
+		{"      normal if: Very rare: some old appliances", 17},
+		{"      정상인 경우: x y", 19}, // 6 + 12 cells for the label + 1 space
+		{"  Accept items you have checked: later", 2},
+		{"  no label here", 2},
+	} {
+		if got := hangIndent(parse(tc.in)[0]); got != tc.want {
+			t.Errorf("hangIndent(%q) = %d, want %d", tc.in, got, tc.want)
+		}
+	}
+}
+
 func TestWrapLongWord(t *testing.T) {
 	out := wrap(parse(strings.Repeat("x", 25)), 10)
 	if len(out) != 3 {

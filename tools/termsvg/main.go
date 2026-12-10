@@ -205,20 +205,28 @@ func hangIndent(l line) int {
 		i++
 	}
 	lead := col
-	// label: a run of non-space cells ending in ':' followed by spaces
+	// label: a short run of cells (it may hold single spaces, as in
+	// "normal if:" or "정상인 경우:") ending in ':' and followed by a space
+	const maxLabel = 16
 	j, c := i, col
-	for j < len(l) && l[j].r != ' ' {
-		c += l[j].w
-		j++
-	}
-	if j > i && j < len(l) && l[j-1].r == ':' {
-		for j < len(l) && l[j].r == ' ' {
+	for j < len(l) && c-col < maxLabel {
+		if l[j].r == ':' && j > i && j+1 < len(l) && l[j+1].r == ' ' {
 			c += l[j].w
 			j++
+			for j < len(l) && l[j].r == ' ' {
+				c += l[j].w
+				j++
+			}
+			if j < len(l) {
+				return c
+			}
+			return lead
 		}
-		if j < len(l) {
-			return c
+		if l[j].r == ' ' && j+1 < len(l) && l[j+1].r == ' ' {
+			break // two spaces: not a label
 		}
+		c += l[j].w
+		j++
 	}
 	return lead
 }

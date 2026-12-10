@@ -209,6 +209,28 @@ was made by this repository's release workflow. Build provenance:
 
 ## Reading the result
 
+The report lists the findings worst grade first, numbered, each with **why** it was
+reported, a **check** command to look yourself and when it is **normal**. It ends with a
+summary box (the count per grade, a one-line verdict and the next steps), so the verdict is
+on screen when the scan finishes:
+
+```text
+════════════════════════════════════════════════════════════════════════════════
+ SUMMARY
+   Known malicious    0
+   Suspicious         2
+   Needs review       1
+   Info               2
+
+ 2 suspicious traces found — investigate before trusting this server.
+
+ Next steps
+   sudo spoor accept <ID>        hide items you checked and found normal
+   sudo spoor scan --all         also show the hidden info items (2)
+   sudo spoor scan --root <dir>  scan its disk from a clean machine
+════════════════════════════════════════════════════════════════════════════════
+```
+
 | Grade | Meaning | What to do |
 |---|---|---|
 | ⛔ **Known malicious** | Matches a known malware indicator (a file's SHA-256) | Treat the server as compromised |
@@ -229,7 +251,9 @@ sudo spoor scan --no-baseline         # show accepted findings too
 ```
 
 Useful scan options: `--all` (show info items), `-v` (notes, skipped checks, timings),
-`--check cron,ssh-keys`, `--skip webshell`, `--lang ko`, `--no-color`. See `spoor scan -h`.
+`--check cron,ssh-keys`, `--skip webshell`, `--lang ko`, `--no-color`, `--ascii` (plain `=` `-`
+rules; the default when the locale is not UTF-8). See `spoor scan -h` and
+[docs/output.md](docs/output.md).
 
 ## Watch mode
 

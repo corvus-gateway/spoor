@@ -8,8 +8,9 @@
 # spoor-test=1, removed on exit, no ports), plants three harmless stand-in
 # traces in it (a second UID 0 account, a cron line that pipes a download to
 # sh, an extra root SSH key; the address is TEST-NET-1 and nothing is run),
-# runs `spoor scan` with a terminal attached so the report is colored, and
-# converts the output with tools/termsvg.
+# runs `spoor scan` with a terminal attached so the report is colored (UTF-8
+# locale for the box-drawing rules, 80 columns), and converts the output with
+# tools/termsvg.
 set -eu
 
 IMAGE=${IMAGE:-debian:12}
@@ -40,7 +41,7 @@ shot() { # name, extra args shown in the prompt, spoor args...
 	name=$1 show=$2
 	shift 2
 	docker run --rm -t --label spoor-test=1 --name "spoor-test-demo-$name" --hostname web-01 \
-		-e SHOWARGS="$show" -v "$work:/w:ro" "$IMAGE" /w/run.sh "$@" >"$work/$name.ansi"
+		-e SHOWARGS="$show" -e LANG=C.UTF-8 -e COLUMNS=80 -v "$work:/w:ro" "$IMAGE" /w/run.sh "$@" >"$work/$name.ansi"
 	go run ./tools/termsvg -in "$work/$name.ansi" -title "root@web-01: ~" -out "assets/demo/$name.svg"
 	echo "wrote assets/demo/$name.svg"
 }

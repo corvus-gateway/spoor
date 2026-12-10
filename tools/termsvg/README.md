@@ -7,7 +7,9 @@ real spoor run, so they can be regenerated after the report changes.
 Go standard library only. It understands SGR colors, bold and dim, drops other
 escape sequences, escapes the text for XML, counts Hangul and other wide
 characters as two cells, and wraps lines longer than `-cols` with a hanging
-indent (so `why:` / `check:` values stay aligned).
+indent (so `why:` / `check:` values stay aligned). Box-drawing characters (`═ ─`) take
+one cell. Text is placed per word group (split at gaps of two or more spaces), so columns
+stay aligned even in renderers that collapse spaces.
 
 ```sh
 go run ./tools/termsvg -in scan.ansi -out out.svg -title "root@web-01: ~" -cols 100
@@ -30,5 +32,7 @@ when stdout is a terminal), and writes `assets/demo/spoor-scan.svg` and
 `assets/demo/spoor-scan-ko.svg`. The container is labelled `spoor-test=1`,
 publishes no ports and is removed when the scan ends.
 
-The output is shown as spoor printed it; only long lines are wrapped. The
+spoor lays the report out for 80 columns there (`COLUMNS=80`, UTF-8 locale for the
+box-drawing rules). The output is shown as spoor printed it; only lines longer than `-cols`
+(a long `check` command) are wrapped. The
 scan time and the SSH key fingerprint differ from run to run.

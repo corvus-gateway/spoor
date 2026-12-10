@@ -78,6 +78,9 @@ type group struct {
 	exe     string
 	procs   []*sysview.Process
 	foreign bool // in another mount namespace (container)
+	// shadowed: a process on the host root in its own mount namespace
+	// sees another file at exe than the scanned root (mounted over it).
+	shadowed bool
 	sha256  string
 	hashErr error
 }
@@ -119,6 +122,8 @@ func (Check) Run(ctx *check.Context) ([]check.Finding, error) {
 		g.procs = append(g.procs, p)
 		if cont.Foreign(p.PID) {
 			g.foreign = true
+		} else if !g.shadowed && cont.Shadowed(p.PID, p.Exe) {
+			g.shadowed = true
 		}
 	}
 	if unreadable > 0 {
@@ -165,6 +170,9 @@ func judge(ctx *check.Context, g *group, homes []string) (check.Finding, bool) {
 	}
 	if g.foreign {
 		f.Evidence["container"] = "yes (the path is inside the container's file system)"
+	}
+	if g.shadowed {
+		f.Evidence["shadowed"] = "yes (in the process's own mount namespace this path is another file than the system's)"
 	}
 
 	switch memName, isMemfd := strings.CutPrefix(g.exe, "/memfd:"); {
@@ -249,6 +257,12 @@ func current(ctx *check.Context, g *group) (exists bool, owner string) {
 		// /proc/PID/root.
 		_, err := os.Stat(ctx.Proc.File(strconv.Itoa(g.procs[0].PID) + "/root" + g.exe))
 		return err == nil, ""
+	}
+	if g.shadowed {
+		// Something else is mounted at this path in the process's own
+		// mount namespace: the scanned root's file and its package say
+		// nothing about what the process runs.
+		return true, ""
 	}
 	st, err := ctx.Root.Stat(g.exe)
 	if err != nil || !st.Mode().IsRegular() {

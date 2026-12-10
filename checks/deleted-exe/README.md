@@ -30,7 +30,11 @@ and its root directory (`/proc/PID/root`, by device and inode) differs from
 PID 1's and the scanned root's. A service that systemd sandboxes
 (`PrivateTmp=`, `ProtectSystem=`, ...) runs in its own mount namespace on the
 host's root and is judged like any host process (see
-[docs/offline.md](../../docs/offline.md#containers-on-the-server)).
+[docs/offline.md](../../docs/offline.md#containers-on-the-server)). When
+such a process sees another file at its program's path than the scanned
+root has (something was mounted over it in its namespace), no package is
+named for it and it is not taken for a service waiting for a restart after
+an upgrade; the finding carries a `shadowed` evidence entry.
 
 ## Severities
 

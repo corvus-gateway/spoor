@@ -300,3 +300,23 @@ func TestSandboxedServiceIsHost(t *testing.T) {
 	}
 	checktest.Want(t, got, check.Suspicious, "/dev/shm/y")
 }
+
+// A process in its own mount namespace on the host root that mounted a
+// file over a packaged program and deleted the original (unshare -m; mount
+// --bind /tmp/m /usr/sbin/cron; rm /tmp/m; exec /usr/sbin/cron) is not
+// "a service not restarted after a package upgrade": the file at that path
+// in its namespace is not the scanned root's, so no package is named. PID
+// 1's root is the guest directory /hostview here, standing in for what the
+// namespace shows.
+func TestSandboxedShadowedProgram(t *testing.T) {
+	fs := checktest.NewFS(t)
+	fs.File("/usr/sbin/cron", "ELF cron", 0o755).Owned("/usr/sbin/cron", "cron", "")
+	fs.File("/hostview/usr/sbin/cron", "ELF miner", 0o755)
+	fs.Process(checktest.FakeProcess{PID: 1, Comm: "systemd", Cmdline: []string{"/sbin/init"}, Exe: "/usr/lib/systemd/systemd", MountNS: checktest.HostMountNS, Root: "/hostview"})
+	fs.Process(checktest.FakeProcess{PID: 400, PPID: 1, Comm: "cron", Cmdline: []string{"/usr/sbin/cron"}, Exe: "/usr/sbin/cron (deleted)", MountNS: checktest.SandboxMountNS, Root: "/hostview"})
+	got := checktest.Run(t, Check{}, fs.Context())
+	f := checktest.Want(t, got, check.Review, "/usr/sbin/cron")
+	if f.Evidence["package"] != "" || strings.Contains(f.Title, "old copy") {
+		t.Errorf("shadowed program excused as a package upgrade: %q %v", f.Title, f.Evidence)
+	}
+}

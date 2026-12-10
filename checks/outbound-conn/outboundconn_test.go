@@ -229,3 +229,19 @@ func TestSandboxedServiceIsHost(t *testing.T) {
 		t.Errorf("container evidence: %v", c.Evidence)
 	}
 }
+
+// A process in its own mount namespace on the host root that mounted its
+// own program over a packaged one (unshare -m; mount --bind /tmp/xmrig
+// /usr/bin/rsync) and connects to a mining port looks like a miner: the
+// packaged path does not vouch for what it runs. PID 1's root is the guest
+// directory /hostview here, standing in for what the namespace shows.
+func TestSandboxedShadowedProgram(t *testing.T) {
+	fs := base(t)
+	fs.Namespace(1, checktest.HostMountNS, "/hostview")
+	fs.File("/usr/bin/rsync", "\x7fELF rsync", 0o755).Owned("/usr/bin/rsync", "rsync", "")
+	fs.File("/hostview/usr/bin/rsync", "\x7fELF xmrig", 0o755)
+	fs.Process(checktest.FakeProcess{PID: 300, PPID: 1, Comm: "rsync", Cmdline: []string{"/usr/bin/rsync"}, Exe: "/usr/bin/rsync", Sockets: []uint64{30}, MountNS: checktest.SandboxMountNS, Root: "/hostview"})
+	fs.ProcFile("net/tcp", netFile(sock{"10.0.0.2:51000", "203.0.113.5:3333", "01", 30}))
+	got := checktest.Run(t, Check{}, fs.Context())
+	checktest.Want(t, got, check.Suspicious, "conn:/usr/bin/rsync port 3333")
+}

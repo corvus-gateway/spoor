@@ -437,3 +437,19 @@ func TestSandboxedShadowedScript(t *testing.T) {
 	got = checktest.Run(t, Check{}, fs2.Context())
 	checktest.Want(t, got, check.Info, "tcp/4505 /usr/bin/python3.11")
 }
+
+// A sandboxed process that mounted its own program over a packaged one and
+// listens on the network is Suspicious.
+func TestSandboxedShadowedProgram(t *testing.T) {
+	fs := base(t)
+	fs.Namespace(1, checktest.HostMountNS, "/hostview")
+	fs.File("/usr/sbin/rsyslogd", "\x7fELF rsyslogd", 0o755).Owned("/usr/sbin/rsyslogd", "rsyslog", "")
+	fs.File("/hostview/usr/sbin/rsyslogd", "\x7fELF backdoor", 0o755)
+	fs.Process(checktest.FakeProcess{PID: 800, PPID: 1, Comm: "rsyslogd", Cmdline: []string{"/usr/sbin/rsyslogd"}, Exe: "/usr/sbin/rsyslogd", Sockets: []uint64{3000}, MountNS: checktest.SandboxMountNS, Root: "/hostview"})
+	fs.ProcFile("net/tcp", netFile(sock{"0.0.0.0:22", "", "0A", 1001}, sock{"0.0.0.0:31337", "", "0A", 3000}))
+	got := checktest.Run(t, Check{}, fs.Context())
+	f := checktest.Want(t, got, check.Suspicious, "tcp/31337 /usr/sbin/rsyslogd")
+	if f.Evidence["package"] != "" {
+		t.Errorf("package named for a program that is not the system's file: %v", f.Evidence)
+	}
+}

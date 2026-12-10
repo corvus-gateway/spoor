@@ -381,7 +381,7 @@ func (r *run) finding(key string, l *listener, canSee bool) check.Finding {
 		} else {
 			who = exe
 			f.Path = exe
-			if len(p) > 0 && !r.foreign(p[0]) && r.ctx.Pkg.Known() && !r.cont.ExeShadowed(p[0].PID, exe) {
+			if len(p) > 0 && !r.foreign(p[0]) && r.ctx.Pkg.Known() && !r.cont.Shadowed(p[0].PID, exe) {
 				if e, ok := r.ctx.Pkg.Lookup(exe); ok {
 					f.Evidence["package"] = e.Pkg
 				}
@@ -452,6 +452,8 @@ func (r *run) gradeProcess(l *listener, p *sysview.Process, exposed bool) grade 
 			return grade{check.Suspicious, "The program listening on this port runs from a temporary directory, where anyone can write. Backdoors dropped through a break-in typically run from there.", "A program you are testing that was unpacked in /tmp.", "in a temporary directory: " + exe}
 		case heur.IsHiddenPath(exe):
 			return grade{check.Suspicious, "The program listening on this port runs from a hidden directory. Backdoors hide this way.", "A tool installed into a hidden folder of a home directory.", "in a hidden directory: " + exe}
+		case !p.ExeDeleted && r.cont.Shadowed(p.PID, exe):
+			return grade{check.Suspicious, "The program listening on this port is not the system's file at its path: another file was mounted over the path in the process's own mount namespace, so the system's file, its package and file scanners describe a program that is not running. Backdoors can hide behind an ordinary name this way.", "Very rare: a service whose unit mounts another program over a system path (BindReadOnlyPaths=, ExtensionImages=).", "not the system's file at " + exe + " (mounted over it in its own mount namespace)"}
 		case !r.foreign(p) && r.ctx.Pkg.Known() && oddDir(exe) && !p.ExeDeleted && !r.ctx.Pkg.Owned(exe) && r.exists(exe):
 			return grade{check.Suspicious, "The program listening on this port lives in a directory meant for configuration or devices (/etc, /dev, /boot), where programs are not kept, and no installed package owns it. Malware such as Kinsing drops itself there.", "Practically never legitimate; possibly a vendor tool installed in an unusual place.", "an unpackaged program in an unusual directory: " + exe}
 		case !r.foreign(p) && r.ctx.Pkg.Known() && inSystemDir(exe) && !p.ExeDeleted && !r.ctx.Pkg.Owned(exe) && r.exists(exe):

@@ -266,6 +266,8 @@ func (r *run) markers(p *sysview.Process) []string {
 		why = append(why, "it runs from a hidden directory")
 	case p.ExeDeleted:
 		why = append(why, "its program file was deleted after it started")
+	case r.cont.Shadowed(p.PID, exe):
+		why = append(why, "its program is not the system's file at that path (another file was mounted over it in the process's own mount namespace)")
 	case !r.foreign(p) && r.ctx.Pkg.Known() && !r.ctx.Pkg.Owned(exe) && r.exists(exe):
 		why = append(why, "no installed package owns its program")
 	}

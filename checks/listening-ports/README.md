@@ -39,6 +39,7 @@ daemon) and is not counted as a listener.
 | Suspicious | socat renamed to something else (recognised by its `TCP-LISTEN:` and `EXEC:` addresses), or any listener started with a shell as the program to run for connections (`-e /bin/sh`, `--exec=/bin/bash`, `--sh-exec`) | A bind shell built with a renamed tool. |
 | Suspicious | The listening program has no file on disk (`/memfd:…`) | Fileless malware. |
 | Suspicious | The listening program is in `/etc`, `/dev` or `/boot` and no package owns it | Programs are never kept there; Kinsing runs as `/etc/kinsing`. |
+| Suspicious | A process in its own mount namespace on the host's root listens, and its program is not the system's file at the same path (another file was mounted over it there; compared by device and inode) | The system's file and its package describe a program that is not running; backdoors can hide behind an ordinary name this way. |
 | Suspicious | The listening program is in a system directory (`/usr/bin`, `/usr/sbin`, `/usr/lib*`, ...) but no package owns it | Backdoors hide under ordinary names. Only when a package database was found; never for processes inside containers (their paths are not host paths). |
 
 A process counts as in a container only when it has its own mount namespace

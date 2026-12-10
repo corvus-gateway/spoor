@@ -1,0 +1,61 @@
+════════════════════════════════════════════════════════════
+ spoor 0.1.0 — web-1 · Debian 12 · packages dpkg
+ 2 checks · 3s
+════════════════════════════════════════════════════════════
+
+── KNOWN MALICIOUS (1) ─────────────────────────────────────
+
+[1] known-malware-1a2b3c4d  File /tmp/.x/kinsing matches a
+    known malware hash  T1588.001
+    why:       Its SHA-256 is on the MalwareBazaar list of
+               known malware samples, which is about as
+               certain as a file scan gets.
+    check:     sha256sum /tmp/.x/kinsing; ls -la /tmp/.x
+    normal if: Practically never; a security researcher's
+               sample collection.
+
+── SUSPICIOUS (1) ──────────────────────────────────────────
+
+[2] cron-1  Cron job downloads and runs a script  T1053.003
+    why:       downloads a script and runs it
+    check:     sudo cat /etc/cron.d/x
+    normal if: rarely
+
+── NEEDS REVIEW (1) ────────────────────────────────────────
+
+[3] ssh-keys-6d860a65  SSH key for root: ed25519 SHA256:abc
+    (attacker@kali)  T1098.004
+    why:       Anyone holding the private half of this key
+               can log in as root. Make sure you know whose
+               key it is, because an extra key is the
+               simplest way back in.
+    check:     sudo ssh-keygen -lf /root/.ssh/authorized_keys;
+               sudo cat /root/.ssh/authorized_keys;
+               sudo grep -n 'attacker@kali' /root/.ssh/authorized_keys /etc/ssh/sshd_config
+    normal if: A key the administrator or a team member
+               added, or one installed by the hosting
+               provider or cloud-init.
+
+checks that failed:
+  pam: boom
+
+════════════════════════════════════════════════════════════
+ SUMMARY
+   Known malicious    1
+   Suspicious         1
+   Needs review       1
+   Info               1
+
+ Known malware found (1) — treat this server as compromised:
+ isolate it and get help.
+ 1 check failed, so the result is incomplete (see checks
+ that failed above).
+
+ Next steps
+   sudo spoor accept <ID>        hide items you checked and
+                                 found normal
+   sudo spoor scan --all         also show the hidden info
+                                 items (1)
+   sudo spoor scan --root <dir>  scan its disk from a clean
+                                 machine
+════════════════════════════════════════════════════════════

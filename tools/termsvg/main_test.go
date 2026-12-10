@@ -30,6 +30,25 @@ func TestWideRunes(t *testing.T) {
 	}
 }
 
+// spoor's report rules: box-drawing characters and the em dash take one
+// cell, so a rule as wide as the report is not wrapped.
+func TestBoxDrawingIsNarrow(t *testing.T) {
+	rule := strings.Repeat("═", 80)
+	l := parse(rule + "\n── 의심 (1) ─")
+	if w := l[0].width(); w != 80 {
+		t.Errorf("rule width = %d, want 80", w)
+	}
+	if w := l[1].width(); w != 2+1+4+1+3+1+1 {
+		t.Errorf("section width = %d", w)
+	}
+	if out := wrap(l, 80); len(out) != 2 {
+		t.Errorf("rule was wrapped into %d lines", len(out))
+	}
+	if svg := render(l, "t", 14); !strings.Contains(svg, rule) {
+		t.Error("rule missing from SVG")
+	}
+}
+
 func TestWrapHangingIndent(t *testing.T) {
 	in := parse("      why:      one two three four five six seven eight nine ten")
 	out := wrap(in, 40)
@@ -98,4 +117,15 @@ func runes(l line) []rune {
 		r = append(r, c.r)
 	}
 	return r
+}
+
+// A gap of two or more spaces starts a new positioned tspan, so the value
+// column stays aligned even where a renderer collapses runs of spaces.
+func TestRenderSplitsAtGaps(t *testing.T) {
+	svg := render(parse("    why:       Any account  x"), "", 14)
+	for _, want := range []string{">why:</tspan>", ">Any account</tspan>", ">x</tspan>"} {
+		if !strings.Contains(svg, want) {
+			t.Errorf("SVG lacks %s:\n%s", want, svg)
+		}
+	}
 }

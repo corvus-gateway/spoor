@@ -389,8 +389,12 @@ func render(lines []line, title string, fs float64) string {
 			wide := false
 			cw2 := l[k].w
 			// a run holds cells of one style and one width class, so wide
-			// glyphs (whose font advance varies) never shift narrow ones
-			for k < len(l) && l[k].s == s && l[k].w == cw2 {
+			// glyphs (whose font advance varies) never shift narrow ones;
+			// it also ends at a gap of two spaces, so column alignment
+			// ("why:       value") does not depend on the renderer keeping
+			// runs of spaces
+			for k < len(l) && l[k].s == s && l[k].w == cw2 &&
+				!(text.Len() > 0 && strings.TrimSpace(text.String()) != "" && l[k].r == ' ' && k+1 < len(l) && l[k+1].r == ' ') {
 				text.WriteRune(l[k].r)
 				col += l[k].w
 				wide = wide || l[k].w == 2

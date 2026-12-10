@@ -381,7 +381,7 @@ func (r *run) finding(key string, l *listener, canSee bool) check.Finding {
 		} else {
 			who = exe
 			f.Path = exe
-			if len(p) > 0 && !r.foreign(p[0]) && r.ctx.Pkg.Known() {
+			if len(p) > 0 && !r.foreign(p[0]) && r.ctx.Pkg.Known() && !r.cont.ExeShadowed(p[0].PID, exe) {
 				if e, ok := r.ctx.Pkg.Lookup(exe); ok {
 					f.Evidence["package"] = e.Pkg
 				}
@@ -479,7 +479,9 @@ func (r *run) ownedScript(p *sysview.Process) bool {
 		if strings.HasPrefix(a, "-") {
 			continue
 		}
-		if strings.HasPrefix(a, "/") && r.ctx.Pkg.Owned(a) {
+		// A process in its own mount namespace may see another file
+		// there than the packaged one (mounted over it).
+		if strings.HasPrefix(a, "/") && r.ctx.Pkg.Owned(a) && !r.cont.Shadowed(p.PID, a) {
 			return true
 		}
 		break

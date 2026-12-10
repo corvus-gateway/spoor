@@ -46,7 +46,12 @@ and its root directory (`/proc/PID/root`, by device and inode) differs from
 PID 1's and the scanned root's. A service that systemd sandboxes
 (`PrivateTmp=`, `ProtectSystem=`, ...) runs in its own mount namespace on the
 host's root and is judged like any host process (see
-[docs/offline.md](../../docs/offline.md#containers-on-the-server)).
+[docs/offline.md](../../docs/offline.md#containers-on-the-server)). Such a
+process can mount other files over packaged paths in its namespace, so a
+script it runs counts as packaged (no Review for an interpreter listening
+on the network) only when the file it sees is the scanned root's file at
+that path (same device and inode), and the `package` evidence is left out
+when its program is not the scanned root's file.
 
 Titles state facts in neutral words ("TCP port 3300 is open to the
 network; the program is a script interpreter (node)"); why that may

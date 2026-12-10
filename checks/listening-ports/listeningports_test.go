@@ -408,3 +408,32 @@ func TestSandboxedServiceIsHost(t *testing.T) {
 		t.Errorf("container listener: %+v", c)
 	}
 }
+
+// A process in its own mount namespace on the host root can mount its own
+// script over a packaged one (unshare -m; mount --bind /tmp/bd.py
+// /usr/bin/salt-master). The packaged file in the scanned root must not
+// excuse the interpreter listening on the network, nor lend it a package
+// name. PID 1's root is the guest directory /hostview here, standing in for
+// what the namespace shows.
+func TestSandboxedShadowedScript(t *testing.T) {
+	fs := base(t)
+	fs.Namespace(1, checktest.HostMountNS, "/hostview")
+	fs.File("/usr/bin/salt-master", "#!/usr/bin/python3\n", 0o755).Owned("/usr/bin/salt-master", "salt-master", "")
+	fs.File("/hostview/usr/bin/salt-master", "#!/usr/bin/python3\nimport pty\n", 0o755)
+	fs.Process(checktest.FakeProcess{PID: 712, PPID: 1, Comm: "salt-master", Cmdline: []string{"/usr/bin/python3", "/usr/bin/salt-master"}, Exe: "/usr/bin/python3.11", Sockets: []uint64{2012}, MountNS: checktest.SandboxMountNS, Root: "/hostview"})
+	fs.ProcFile("net/tcp", netFile(sock{"0.0.0.0:22", "", "0A", 1001}, sock{"0.0.0.0:4505", "", "0A", 2012}))
+	got := checktest.Run(t, Check{}, fs.Context())
+	f := checktest.Want(t, got, check.Review, "tcp/4505 /usr/bin/python3.11")
+	if f.Evidence["container"] != "" {
+		t.Errorf("sandboxed process marked as container: %v", f.Evidence)
+	}
+
+	// The same service running the packaged script itself stays Info.
+	fs2 := base(t)
+	fs2.Namespace(1, checktest.HostMountNS, "/")
+	fs2.File("/usr/bin/salt-master", "#!/usr/bin/python3\n", 0o755).Owned("/usr/bin/salt-master", "salt-master", "")
+	fs2.Process(checktest.FakeProcess{PID: 712, PPID: 1, Comm: "salt-master", Cmdline: []string{"/usr/bin/python3", "/usr/bin/salt-master"}, Exe: "/usr/bin/python3.11", Sockets: []uint64{2012}, MountNS: checktest.SandboxMountNS, Root: "/"})
+	fs2.ProcFile("net/tcp", netFile(sock{"0.0.0.0:22", "", "0A", 1001}, sock{"0.0.0.0:4505", "", "0A", 2012}))
+	got = checktest.Run(t, Check{}, fs2.Context())
+	checktest.Want(t, got, check.Info, "tcp/4505 /usr/bin/python3.11")
+}

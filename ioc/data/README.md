@@ -21,9 +21,10 @@ Add your own lists in `/etc/spoor/ioc.d/` with the same file names and formats.
 | `hashes-selftest.sha256` | one harmless self-test entry (see below) | spoor maintainers |
 | `hashes-malwarebazaar.sha256` | *(optional)* hashes of Linux malware from MalwareBazaar | abuse.ch MalwareBazaar, CC0; generated with `tools/iocupdate` |
 
-`hashes-malwarebazaar.sha256` is not shipped yet: since October 2026
-MalwareBazaar requires a (free) abuse.ch Auth-Key for API access and exports.
-A maintainer with a key regenerates it with:
+`hashes-malwarebazaar.sha256` is refreshed monthly by the `ioc-update`
+workflow (`.github/workflows/ioc-update.yml`), which opens a pull request.
+MalwareBazaar requires a free abuse.ch Auth-Key (https://auth.abuse.ch/),
+stored as the repository secret `ABUSECH_AUTH_KEY`. To regenerate by hand:
 
 ```sh
 ABUSECH_AUTH_KEY=... go run ./tools/iocupdate -out ioc/data/hashes-malwarebazaar.sha256

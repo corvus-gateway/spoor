@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -192,6 +193,26 @@ func TestWrapHangingIndent(t *testing.T) {
 	}
 }
 
+// A command is split only where every line is a complete command; anything
+// else stays on one line.
+func TestCommandLinesNoSplit(t *testing.T) {
+	for _, cmd := range []string{
+		"for f in /a /b; do ls -l $f; done",
+		"if test -f /x; then cat /x; fi",
+		"{ ls /a; ls /b; } | sort",
+		"echo `id; hostname`; uname -a",
+		"ls /a # comment; rm -rf /tmp/x",
+		"cat <<EOF; ls\nEOF",
+		"echo 'unbalanced; ls /a; ls /b",
+		"ls /a; ls /b \\",
+		"echo a) ; ls /b; ls /c",
+	} {
+		if got := commandLines(cmd, 8); len(got) != 1 || got[0] != cmd {
+			t.Errorf("commandLines(%q) = %q, want it whole", cmd, got)
+		}
+	}
+}
+
 func TestCommandLines(t *testing.T) {
 	for _, tc := range []struct {
 		cmd  string
@@ -202,6 +223,8 @@ func TestCommandLines(t *testing.T) {
 		{"aaaa; bbbb; cccc", 11, []string{"aaaa; bbbb;", "cccc"}},
 		{"echo 'a; b'; echo \"c; d\"; x $(y; z)", 5, []string{"echo 'a; b';", "echo \"c; d\";", "x $(y; z)"}},
 		{"verylongcommandwithoutbreaks --flag", 10, []string{"verylongcommandwithoutbreaks --flag"}},
+		{"sudo cat /proc/1/cmdline | tr '\\0' ' '; echo; ls -l /usr/bin/x", 45, []string{"sudo cat /proc/1/cmdline | tr '\\0' ' '; echo;", "ls -l /usr/bin/x"}},
+		{"grep -c '$#'; ls", 4, []string{"grep -c '$#';", "ls"}},
 	} {
 		got := commandLines(tc.cmd, tc.room)
 		if strings.Join(got, "|") != strings.Join(tc.want, "|") {
@@ -209,6 +232,36 @@ func TestCommandLines(t *testing.T) {
 		}
 		if strings.Join(got, " ") != tc.cmd {
 			t.Errorf("commandLines(%q) does not rejoin: %q", tc.cmd, got)
+		}
+	}
+}
+
+// Spaces inside a check command are kept as they are.
+func TestCheckCommandVerbatim(t *testing.T) {
+	r := sample()
+	r.Findings[0].Verify = "awk -F:  '$3 == 0'   /etc/passwd"
+	if out := render(t, r, TextOptions{Lang: i18n.EN, Width: 60}); !strings.Contains(out, "    check:     awk -F:  '$3 == 0'   /etc/passwd\n") {
+		t.Errorf("check command altered:\n%s", out)
+	}
+}
+
+// Colors only add escape codes: with them removed, the colored report is
+// the plain one, so they never shift columns or wrapping.
+func TestColorKeepsLayout(t *testing.T) {
+	ansi := regexp.MustCompile("\033\\[[0-9;]*m")
+	for _, o := range []TextOptions{
+		{Lang: i18n.EN, Width: 60, Unicode: true},
+		{Lang: i18n.EN, Width: 80, ShowAll: true, Verbose: true},
+		{Lang: i18n.KO, Width: 80, Unicode: true, NotRoot: true},
+	} {
+		plain := render(t, longSample(), o)
+		o.Color = true
+		colored := render(t, longSample(), o)
+		if !strings.Contains(colored, "\033[") {
+			t.Fatal("no colors")
+		}
+		if got := ansi.ReplaceAllString(colored, ""); got != plain {
+			t.Errorf("colored layout differs from plain (%+v):\n%s\nplain:\n%s", o, got, plain)
 		}
 	}
 }
@@ -431,6 +484,56 @@ func TestPadDisplayWidth(t *testing.T) {
 	} {
 		if got := pad(tc.in, tc.n); got != tc.want {
 			t.Errorf("pad(%q, %d) = %q, want %q", tc.in, tc.n, got, tc.want)
+		}
+	}
+}
+
+// An offline scan is not saved for accept, and the scan hints must name the
+// same --root, or "sudo spoor scan" would scan the running machine instead.
+func TestOfflineHints(t *testing.T) {
+	r := longSample()
+	r.Live, r.Root = false, "/mnt/disk"
+	out := render(t, r, TextOptions{Lang: i18n.EN, NotRoot: true})
+	for _, want := range []string{"(offline /mnt/disk)", "sudo spoor scan --root /mnt/disk --all", "sudo spoor scan --root /mnt/disk  "} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+	for _, bad := range []string{"spoor accept", "--root <dir>"} {
+		if strings.Contains(out, bad) {
+			t.Errorf("offline output shows %q:\n%s", bad, out)
+		}
+	}
+}
+
+// Failed checks are listed above the summary; the summary itself says the
+// result is incomplete, since it is the part that stays on screen.
+func TestFailedChecksInSummary(t *testing.T) {
+	r := sample()
+	out := render(t, r, TextOptions{Lang: i18n.EN})
+	sum := out[strings.Index(out, "SUMMARY"):]
+	if !strings.Contains(sum, "1 check failed, so the result is incomplete") {
+		t.Errorf("summary does not mention the failed check:\n%s", out)
+	}
+	r.Checks = r.Checks[:2]
+	if out := render(t, r, TextOptions{Lang: i18n.EN}); strings.Contains(out, "failed") {
+		t.Errorf("failed-check line without a failed check:\n%s", out)
+	}
+	r.Checks = append(r.Checks, scan.CheckRun{ID: "a", Status: scan.StatusError, Error: "x"}, scan.CheckRun{ID: "b", Status: scan.StatusError, Error: "y"})
+	if ko := render(t, r, TextOptions{Lang: i18n.KO}); !strings.Contains(ko, "검사 2개가 실패해") {
+		t.Errorf("KO summary lacks the failed count:\n%s", ko)
+	}
+}
+
+// Header fields are kept whole: a narrow terminal breaks between them, not
+// inside "packages dpkg" or the OS name.
+func TestHeaderFieldsWhole(t *testing.T) {
+	r := sample()
+	r.OS = "Rocky Linux 9.9 (Blue Onyx)"
+	out := render(t, r, TextOptions{Lang: i18n.KO, Width: 60, Unicode: true})
+	for _, want := range []string{"Rocky Linux 9.9 (Blue Onyx)", "패키지 DB dpkg"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("header field %q broken:\n%s", want, out)
 		}
 	}
 }

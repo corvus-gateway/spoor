@@ -47,6 +47,7 @@ checks that failed:
 
  Known malware found (1) - treat this server as compromised: isolate it and get
  help.
+ 1 check failed, so the result is incomplete (see checks that failed above).
 
  Next steps
    sudo spoor accept <ID>        hide items you checked and found normal

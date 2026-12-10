@@ -60,11 +60,14 @@ func sevColor(s check.Severity) string {
 	return cyan
 }
 
-// seg is a run of text in one color. Wrapping breaks it at spaces; gap is
-// the number of spaces before it when it does not start a line.
+// seg is a run of text in one color. Wrapping breaks it at spaces unless
+// keep is set, in which case it is printed exactly as given and never broken
+// (check commands, header fields); gap is the number of spaces before it when
+// it does not start a line.
 type seg struct {
 	text, code string
 	gap        int
+	keep       bool
 }
 
 // printer lays the report out line by line at a fixed width.
@@ -106,8 +109,10 @@ func (p *printer) section(title, code string) {
 
 // wrap writes prefix (already formatted, display width pw) followed by segs,
 // breaking at spaces so no line exceeds the width; continuation lines start
-// at column hang. A single word wider than the room left (a long path, a
-// URL) is never broken: it runs past the width.
+// at column hang. A single word or kept segment wider than the room left (a
+// long path, a URL, a long check command) is never broken: it runs past the
+// width, and the terminal wraps it softly, so copying it still gives the
+// whole text.
 func (p *printer) wrap(prefix string, pw, hang int, segs ...seg) {
 	type piece struct{ text, code string }
 	var line []piece
@@ -132,7 +137,11 @@ func (p *printer) wrap(prefix string, pw, hang int, segs ...seg) {
 	}
 	p.b.WriteString(prefix)
 	for _, s := range segs {
-		for i, word := range strings.Fields(s.text) {
+		words := strings.Fields(s.text)
+		if s.keep {
+			words = []string{s.text}
+		}
+		for i, word := range words {
 			gap := 1
 			if i == 0 {
 				gap = s.gap
@@ -159,10 +168,18 @@ func (p *printer) wrap(prefix string, pw, hang int, segs ...seg) {
 // that is outside quotes and $(...), so every line is a complete command
 // and pasting all lines runs the same commands in the same order. A part
 // that is longer than room on its own is kept whole and runs long; it is
-// never broken inside a word, quote or pipe.
+// never broken inside a word, quote or pipe. A command that is not a plain
+// list of simple commands (a loop, an if, a { } group, backquotes, a here
+// document, a comment, a line continuation, unbalanced quotes) is never split
+// at all, since one of its lines would not be a complete command or would
+// mean something else.
 func commandLines(cmd string, room int) []string {
 	if width(cmd) <= room {
 		return []string{cmd}
+	}
+	whole := []string{cmd}
+	if strings.ContainsAny(cmd, "`\n") || strings.Contains(cmd, "<<") || strings.HasSuffix(cmd, "\\") {
+		return whole
 	}
 	var parts []string
 	var q rune
@@ -179,18 +196,32 @@ func commandLines(cmd string, room int) []string {
 			}
 		case r == '\\':
 			i++
+		case r == '#' && (i == 0 || rs[i-1] == ' ' || rs[i-1] == '\t' || rs[i-1] == ';'):
+			return whole // a comment: what follows a split would run
 		case r == '\'' || r == '"':
 			q = r
 		case r == '(':
 			depth++
 		case r == ')':
-			depth--
+			if depth--; depth < 0 {
+				return whole
+			}
 		case r == ';' && depth == 0 && i+1 < len(rs) && rs[i+1] == ' ':
 			parts = append(parts, string(rs[start:i+1]))
 			start = i + 2
 		}
 	}
 	parts = append(parts, string(rs[start:]))
+	if q != 0 || depth != 0 || len(parts) == 1 {
+		return whole
+	}
+	for _, part := range parts {
+		switch first, _, _ := strings.Cut(strings.TrimSpace(part), " "); strings.TrimSuffix(first, ";") {
+		case "if", "then", "elif", "else", "fi", "for", "while", "until", "do", "done",
+			"case", "esac", "select", "function", "{", "}", "!", "[[", "]]", "((", "time":
+			return whole
+		}
+	}
 	var lines []string
 	for _, part := range parts {
 		if n := len(lines); n > 0 && width(lines[n-1])+1+width(part) <= room {
@@ -256,9 +287,14 @@ func Text(w io.Writer, r *scan.Result, o TextOptions) error {
 			ran++
 		}
 	}
+	// each field is kept whole, so a narrow terminal breaks between fields
+	dash, dot := strings.TrimSpace(p.dash), strings.TrimSpace(p.dot)
 	p.rule()
-	p.wrap(" "+p.c(bold, "spoor"), 6, 1, seg{text: r.Version, gap: 1},
-		seg{text: strings.TrimSpace(p.dash) + " " + where + p.dot + r.OS + p.dot + L("packages") + " " + r.Packages, gap: 1})
+	p.wrap(" "+p.c(bold, "spoor"), 6, 1,
+		seg{text: r.Version + " " + dash, gap: 1, keep: true},
+		seg{text: where + " " + dot, gap: 1, keep: true},
+		seg{text: r.OS + " " + dot, gap: 1, keep: true},
+		seg{text: L("packages") + " " + r.Packages, gap: 1, keep: true})
 	p.wrap(" ", 1, 1, seg{text: fmt.Sprintf("%d %s%s%s", ran, L("checks"), p.dot, r.Duration.Round(100*time.Millisecond)), code: dim})
 	p.rule()
 
@@ -377,13 +413,13 @@ func Text(w io.Writer, r *scan.Result, o TextOptions) error {
 		p.b.WriteString(p.c(dim, fmt.Sprintf("%d %s (-v)", len(r.Warnings), L("warnings"))) + "\n")
 	}
 
-	p.summary(r)
+	p.summary(r, len(failed))
 	_, err := io.WriteString(w, p.b.String())
 	return err
 }
 
 // summary writes the closing box: counts, verdict, caveat, next steps.
-func (p *printer) summary(r *scan.Result) {
+func (p *printer) summary(r *scan.Result, failed int) {
 	L := p.L
 	p.nl()
 	p.rule()
@@ -414,6 +450,12 @@ func (p *printer) summary(r *scan.Result) {
 		verdict, code = L("verdict none"), green+bold
 	}
 	p.wrap(" ", 1, 1, seg{text: verdict, code: code})
+	switch {
+	case failed == 1:
+		p.wrap(" ", 1, 1, seg{text: L("failed 1"), code: yellow})
+	case failed > 1:
+		p.wrap(" ", 1, 1, seg{text: L("failed n", failed), code: yellow})
+	}
 	worst, any := r.Worst()
 	if !any || worst < check.Suspicious {
 		// finding nothing serious is not proof of a clean server
@@ -422,14 +464,20 @@ func (p *printer) summary(r *scan.Result) {
 
 	type hint struct{ cmd, text string }
 	var hints []hint
-	if any && worst >= check.Review {
+	// an offline scan is not saved for accept, and scanning again needs the
+	// same --root
+	scanCmd := "sudo spoor scan"
+	if !r.Live {
+		scanCmd += " --root " + r.Root
+	}
+	if r.Live && any && worst >= check.Review {
 		hints = append(hints, hint{"sudo spoor accept <ID>", L("hint accept")})
 	}
 	if n := r.Counts["info"]; n > 0 && !p.o.ShowAll {
-		hints = append(hints, hint{"sudo spoor scan --all", L("hint all", n)})
+		hints = append(hints, hint{scanCmd + " --all", L("hint all", n)})
 	}
 	if p.o.NotRoot {
-		hints = append(hints, hint{"sudo spoor scan", L("hint sudo")})
+		hints = append(hints, hint{scanCmd, L("hint sudo")})
 	}
 	if r.Live {
 		hints = append(hints, hint{"sudo spoor scan --root <dir>", L("hint root")})

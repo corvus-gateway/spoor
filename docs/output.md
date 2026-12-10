@@ -49,14 +49,18 @@ From top to bottom:
 - Notes: hidden accepted items, checks that failed, warnings.
 - **A summary box at the end**: the count per grade, a one-line verdict (known malware: treat
   the server as compromised; suspicious: investigate before trusting it; otherwise how many
-  items need review) and the next steps (`spoor accept`, `--all`, `sudo`, `--root`). It is
-  the last thing printed, so it is on screen when the scan ends.
+  items need review), a note when checks failed (the result is then incomplete) and the next
+  steps (`spoor accept`, `--all`, `sudo`, `--root`). It is the last thing printed, so it is
+  on screen when the scan ends. After an offline scan (`--root`) the next steps repeat the
+  same `--root`, and `spoor accept` is not offered, since offline scans are not saved.
 
 The report is laid out for the terminal width (`COLUMNS` if set, else the window size),
 kept between 60 and 100 columns; when the output is not a terminal it is 80 columns. Text is
 wrapped at spaces. A `check` command is never broken inside a word: when it does not fit, it
-is split only after a `; ` outside quotes, so every line is a complete command and pasting
-all lines runs the same thing; a single command longer than the line runs past it.
+is split only after a `; ` outside quotes and `$(...)`, so every line is a complete command
+and pasting all lines runs the same thing. A command that is not a plain list of simple
+commands (a loop, `if`, `{ }`, backquotes, a here document, a comment) is never split, and a
+single command (or path) longer than the line runs past it.
 
 Rules are drawn with box-drawing characters (`═ ─`) when the locale is UTF-8 (`LC_ALL`,
 `LC_CTYPE` or `LANG`), and with `= -` otherwise or with `--ascii`.

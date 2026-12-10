@@ -628,8 +628,8 @@ type procUse struct {
 	lib   string
 	pids  []int
 	comms []string
-	other bool // some process runs in another mount namespace (container)
-	host  bool // some process runs in the host's mount namespace
+	other bool // some process runs in a container (another root file system)
+	host  bool // some process runs on the scanned system (possibly sandboxed)
 }
 
 // processes reads the environment of every running process.
@@ -639,7 +639,7 @@ func (r *run) processes() {
 		r.ctx.Note("ld-preload: cannot list processes: %v", err)
 		return
 	}
-	hostNS, _ := os.Readlink(r.ctx.Proc.File("1/ns/mnt"))
+	cont := r.ctx.Proc.Containers(r.ctx.Root)
 	uses := map[string]*procUse{}
 	denied := 0
 	for _, pid := range pids {
@@ -653,15 +653,14 @@ func (r *run) processes() {
 			}
 			continue
 		}
-		var ns string
-		nsRead := false
+		foreign, nsRead := false, false
 		for _, kv := range bytes.Split(b, []byte{0}) {
 			name, val, ok := strings.Cut(string(kv), "=")
 			if !ok || (name != "LD_PRELOAD" && name != "LD_AUDIT") {
 				continue
 			}
 			if !nsRead {
-				ns, _ = os.Readlink(r.ctx.Proc.File(strconv.Itoa(pid) + "/ns/mnt"))
+				foreign = cont.Foreign(pid)
 				nsRead = true
 			}
 			for _, l := range splitLibs(val) {
@@ -677,7 +676,7 @@ func (r *run) processes() {
 						u.comms = append(u.comms, pr.Comm)
 					}
 				}
-				if hostNS != "" && ns != "" && ns != hostNS {
+				if foreign {
 					u.other = true
 				} else {
 					u.host = true

@@ -3,6 +3,7 @@ package ldpreload
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -328,4 +329,82 @@ func TestVerifyQuoted(t *testing.T) {
 	if checktest.VerifyQuoted(t, got, lib) == 0 {
 		t.Errorf("Verify does not show %q:\n%+v", lib, got)
 	}
+}
+
+const (
+	hostNS      = checktest.HostMountNS
+	sandboxNS   = checktest.SandboxMountNS
+	containerNS = checktest.ContainerMountNS
+	umaJemalloc = "/opt/unified-monitoring-agent/embedded/lib/libjemalloc.so"
+)
+
+// sandboxFS has PID 1 on the scanned root and the given extra processes.
+func sandboxFS(t *testing.T) *checktest.FS {
+	fs := debianFS(t)
+	fs.Process(checktest.FakeProcess{PID: 1, Comm: "systemd", Exe: "/usr/lib/systemd/systemd", MountNS: hostNS, Root: "/"})
+	return fs
+}
+
+// Oracle Cloud's unified-monitoring-agent (fluentd) runs with PrivateTmp=
+// in its own mount namespace, but on the host's root: its packaged
+// jemalloc preload is judged like a host process's, not as "a container
+// spoor does not check".
+func TestSandboxedServicePackagedPreload(t *testing.T) {
+	fs := sandboxFS(t)
+	fs.File(umaJemalloc, "ELF", 0o644).Owned(umaJemalloc, "unified-monitoring-agent", "")
+	for _, pid := range []int{900, 901} {
+		fs.Process(checktest.FakeProcess{PID: pid, Comm: "ruby", Exe: "/opt/unified-monitoring-agent/embedded/bin/ruby", MountNS: sandboxNS, Root: "/"})
+		fs.ProcFile(strconv.Itoa(pid)+"/environ", "PATH=/usr/bin\x00LD_PRELOAD="+umaJemalloc+"\x00")
+	}
+	got := checktest.Run(t, Check{}, fs.Context())
+	f := checktest.Want(t, got, check.Review, "proc-env:LD_PRELOAD="+umaJemalloc)
+	if f.Evidence["container"] != "" || strings.Contains(f.Reason, "container") {
+		t.Errorf("sandboxed host service treated as a container: %q %v", f.Reason, f.Evidence)
+	}
+	if f.Evidence["package"] != "unified-monitoring-agent" || f.Evidence["process_count"] != "2" {
+		t.Errorf("evidence %v", f.Evidence)
+	}
+}
+
+// The same sandboxed service with a library no package installed is now
+// Suspicious: a private mount namespace does not exempt it from host checks.
+func TestSandboxedServiceUnownedPreload(t *testing.T) {
+	fs := sandboxFS(t)
+	lib := "/opt/agent/lib/libhook.so"
+	fs.File(lib, "ELF", 0o644)
+	fs.Process(checktest.FakeProcess{PID: 900, Comm: "agent", Exe: "/usr/bin/agent", MountNS: sandboxNS, Root: "/"})
+	fs.ProcFile("900/environ", "LD_PRELOAD="+lib+"\x00")
+	got := checktest.Run(t, Check{}, fs.Context())
+	checktest.Want(t, got, check.Suspicious, "proc-env:LD_PRELOAD="+lib)
+}
+
+// A temporary or hidden preload in a private mount namespace on the host
+// root stays Suspicious.
+func TestSandboxedServiceTempPreload(t *testing.T) {
+	fs := sandboxFS(t)
+	fs.Process(checktest.FakeProcess{PID: 900, Comm: "kworker", Exe: "/usr/bin/x", MountNS: sandboxNS, Root: "/"})
+	fs.ProcFile("900/environ", "LD_PRELOAD=/tmp/.ICE-unix/libx.so\x00")
+	got := checktest.Run(t, Check{}, fs.Context())
+	f := checktest.Want(t, got, check.Suspicious, "proc-env:LD_PRELOAD=/tmp/.ICE-unix/libx.so")
+	if f.Evidence["container"] != "" {
+		t.Errorf("evidence %v", f.Evidence)
+	}
+}
+
+// A real container (its own root file system) with a library the host does
+// not have stays Review with the container explanation; a temporary path
+// in it stays Suspicious.
+func TestContainerRootPreload(t *testing.T) {
+	fs := sandboxFS(t)
+	croot := checktest.ContainerRoot
+	fs.Process(checktest.FakeProcess{PID: 950, Comm: "redis-server", Exe: "/usr/bin/redis-server", MountNS: containerNS, Root: croot})
+	fs.ProcFile("950/environ", "LD_PRELOAD=/usr/lib/libjemalloc.so.2\x00")
+	fs.Process(checktest.FakeProcess{PID: 951, Comm: "x", Exe: "/usr/bin/x", MountNS: containerNS, Root: croot})
+	fs.ProcFile("951/environ", "LD_PRELOAD=/dev/shm/.x.so\x00")
+	got := checktest.Run(t, Check{}, fs.Context())
+	f := checktest.Want(t, got, check.Review, "proc-env:LD_PRELOAD=/usr/lib/libjemalloc.so.2")
+	if f.Evidence["container"] != "yes" || !strings.Contains(f.Reason, "container") {
+		t.Errorf("container process: %q %v", f.Reason, f.Evidence)
+	}
+	checktest.Want(t, got, check.Suspicious, "proc-env:LD_PRELOAD=/dev/shm/.x.so")
 }

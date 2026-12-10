@@ -58,6 +58,15 @@ Every running process (live system, through `/proc`):
    `/lib*`, `/usr/libexec`) that no installed package owns. Only when the
    package database is known; never for processes inside containers.
 
+A process counts as in a container only when it has its own mount namespace
+and its root directory (`/proc/PID/root`, by device and inode) differs from
+PID 1's and the scanned root's. A service that systemd sandboxes
+(`PrivateTmp=`, `ProtectSystem=`, ...) runs in its own mount namespace on the
+host's root and is judged like any host process (see
+[docs/offline.md](../../docs/offline.md#containers-on-the-server)).
+Files such processes name (a relative script, a `#!` line) are read through
+`/proc/PID/root`, so a service's private `/tmp` hides nothing.
+
 Processes are grouped per program (or interpreter + script); the finding
 lists their PIDs. Keys contain paths, never PIDs.
 

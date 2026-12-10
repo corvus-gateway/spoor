@@ -269,3 +269,34 @@ func TestOldSpoorWatcher(t *testing.T) {
 	got := checktest.Run(t, Check{}, ctx)
 	checktest.Want(t, got, check.Review, "exe:/usr/local/sbin/spoor")
 }
+
+// A systemd service with PrivateTmp= runs in its own mount namespace but
+// on the host's root: its deleted program is compared with the host's
+// files and packages (a service not restarted after an upgrade is Review
+// with its package). A real container's deleted program is looked up in
+// the container's root; a deleted program from /tmp is Suspicious in both.
+func TestSandboxedServiceIsHost(t *testing.T) {
+	fs := checktest.NewFS(t)
+	fs.File("/usr/sbin/nginx", "ELF nginx new", 0o755).Owned("/usr/sbin/nginx", "nginx-core", "")
+	fs.File(checktest.ContainerRoot+"/usr/sbin/appd", "ELF appd new", 0o755)
+	for _, p := range []checktest.FakeProcess{
+		{PID: 1, Comm: "systemd", Cmdline: []string{"/sbin/init"}, Exe: "/usr/lib/systemd/systemd", MountNS: checktest.HostMountNS, Root: "/"},
+		{PID: 400, PPID: 1, Comm: "nginx", Cmdline: []string{"nginx: master process /usr/sbin/nginx"}, Exe: "/usr/sbin/nginx (deleted)", MountNS: checktest.SandboxMountNS, Root: "/"},
+		{PID: 410, PPID: 1, Comm: "x", Cmdline: []string{"/tmp/x"}, Exe: "/tmp/x (deleted)", MountNS: checktest.SandboxMountNS, Root: "/"},
+		{PID: 500, PPID: 1, Comm: "appd", Cmdline: []string{"/usr/sbin/appd"}, Exe: "/usr/sbin/appd (deleted)", MountNS: checktest.ContainerMountNS, Root: checktest.ContainerRoot},
+		{PID: 510, PPID: 1, Comm: "y", Cmdline: []string{"/dev/shm/y"}, Exe: "/dev/shm/y (deleted)", MountNS: checktest.ContainerMountNS, Root: checktest.ContainerRoot},
+	} {
+		fs.Process(p)
+	}
+	got := checktest.Run(t, Check{}, fs.Context())
+	f := checktest.Want(t, got, check.Review, "/usr/sbin/nginx")
+	if f.Evidence["package"] != "nginx-core" || f.Evidence["container"] != "" {
+		t.Errorf("sandboxed nginx evidence: %v", f.Evidence)
+	}
+	checktest.Want(t, got, check.Suspicious, "/tmp/x")
+	c := checktest.Want(t, got, check.Review, "/usr/sbin/appd")
+	if c.Evidence["package"] != "" || !strings.HasPrefix(c.Evidence["container"], "yes") {
+		t.Errorf("container appd evidence: %v", c.Evidence)
+	}
+	checktest.Want(t, got, check.Suspicious, "/dev/shm/y")
+}

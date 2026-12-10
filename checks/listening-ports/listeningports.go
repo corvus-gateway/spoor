@@ -88,8 +88,7 @@ type listener struct {
 type run struct {
 	ctx     *check.Context
 	procs   map[int]*sysview.Process
-	refNS   string
-	nsMemo  map[int]string
+	cont    *sysview.Containers
 	lowEph  uint16
 	highEph uint16
 }
@@ -104,9 +103,9 @@ func (Check) Run(ctx *check.Context) ([]check.Finding, error) {
 		return nil, fmt.Errorf("read sockets: %w", err)
 	}
 	socks = listening(socks)
-	r := &run{ctx: ctx, procs: map[int]*sysview.Process{}, nsMemo: map[int]string{}}
+	r := &run{ctx: ctx, procs: map[int]*sysview.Process{}}
 	r.lowEph, r.highEph = r.ephemeralRange()
-	r.refNS = r.mountNS(1)
+	r.cont = ctx.Proc.Containers(ctx.Root)
 	owners := ctx.Proc.SocketOwners()
 	if missing(socks, owners) {
 		// A process may have been starting or exiting between the two
@@ -495,27 +494,11 @@ func (r *run) exists(p string) bool {
 	return err == nil && st.Mode().IsRegular()
 }
 
-// foreign reports whether pr runs in another mount namespace than PID 1
-// (a container), so its paths are not paths of the scanned root.
-func (r *run) foreign(pr *sysview.Process) bool {
-	if r.refNS == "" {
-		return false
-	}
-	ns := r.mountNS(pr.PID)
-	return ns != "" && ns != r.refNS
-}
-
-func (r *run) mountNS(pid int) string {
-	if ns, ok := r.nsMemo[pid]; ok {
-		return ns
-	}
-	l, err := os.Readlink(r.ctx.Proc.File(strconv.Itoa(pid) + "/ns/mnt"))
-	if err != nil {
-		l = ""
-	}
-	r.nsMemo[pid] = l
-	return l
-}
+// foreign reports whether pr runs in a container (another root file
+// system), so its paths are not paths of the scanned root. A service in its
+// own mount namespace with the host's root (systemd sandboxing) is not
+// foreign; see sysview.Containers.
+func (r *run) foreign(pr *sysview.Process) bool { return r.cont.Foreign(pr.PID) }
 
 // networkFacing reports whether any address is reachable from other
 // machines (anything but loopback).

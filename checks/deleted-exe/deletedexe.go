@@ -92,7 +92,7 @@ func (Check) Run(ctx *check.Context) ([]check.Finding, error) {
 		return nil, fmt.Errorf("list processes: %w", err)
 	}
 	self := selfInfo(ctx)
-	refNS := mountNS(ctx, 1)
+	cont := ctx.Proc.Containers(ctx.Root)
 	groups := map[string]*group{}
 	unreadable := 0
 	for _, p := range procs {
@@ -117,7 +117,7 @@ func (Check) Run(ctx *check.Context) ([]check.Finding, error) {
 			groups[p.Exe] = g
 		}
 		g.procs = append(g.procs, p)
-		if ns := mountNS(ctx, p.PID); ns != "" && refNS != "" && ns != refNS {
+		if cont.Foreign(p.PID) {
 			g.foreign = true
 		}
 	}
@@ -349,13 +349,4 @@ func hashPID(ctx *check.Context, pid int) (string, error) {
 		return "", fmt.Errorf("larger than %d MiB, not hashed", maxHash>>20)
 	}
 	return digest.Reader("sha256", io.LimitReader(f, maxHash))
-}
-
-// mountNS returns the mount namespace link of a process ("" if unreadable).
-func mountNS(ctx *check.Context, pid int) string {
-	l, err := os.Readlink(ctx.Proc.File(strconv.Itoa(pid) + "/ns/mnt"))
-	if err != nil {
-		return ""
-	}
-	return l
 }

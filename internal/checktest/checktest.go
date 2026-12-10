@@ -153,6 +153,13 @@ type FakeProcess struct {
 	UID        int
 	// Sockets lists socket inodes held open by the process.
 	Sockets []uint64
+	// MountNS, when set, is the link target of /proc/PID/ns/mnt
+	// ("mnt:[4026531841]").
+	MountNS string
+	// Root, when set, makes /proc/PID/root a link to this guest directory
+	// of the fake root (created if missing): "/" is the scanned root
+	// itself, "/var/lib/docker/overlay2/x/merged" a container's root.
+	Root string
 }
 
 func (f *FS) procDir() string {
@@ -204,11 +211,44 @@ func (f *FS) Process(p FakeProcess) *FS {
 	if p.Cwd != "" {
 		must(os.Symlink(p.Cwd, filepath.Join(dir, "cwd")))
 	}
+	f.Namespace(p.PID, p.MountNS, p.Root)
 	for i, ino := range p.Sockets {
 		must(os.Symlink("socket:["+strconv.FormatUint(ino, 10)+"]", filepath.Join(dir, "fd", strconv.Itoa(3+i))))
 	}
 	return f
 }
+
+// Namespace sets the mount namespace link (/proc/PID/ns/mnt, when mountNS
+// is not "") and the root link (/proc/PID/root -> guest directory root of
+// the fake root, when root is not "") of a process added with Process.
+func (f *FS) Namespace(pid int, mountNS, root string) *FS {
+	f.T.Helper()
+	dir := filepath.Join(f.procDir(), strconv.Itoa(pid))
+	must := func(err error) {
+		if err != nil {
+			f.T.Fatal(err)
+		}
+	}
+	if mountNS != "" {
+		must(os.MkdirAll(filepath.Join(dir, "ns"), 0o755))
+		must(os.Symlink(mountNS, filepath.Join(dir, "ns", "mnt")))
+	}
+	if root != "" {
+		h := f.Host(root)
+		must(os.MkdirAll(h, 0o755))
+		must(os.Symlink(h, filepath.Join(dir, "root")))
+	}
+	return f
+}
+
+// Common mount namespace links for Namespace and FakeProcess.MountNS.
+const (
+	HostMountNS      = "mnt:[4026531841]"
+	SandboxMountNS   = "mnt:[4026532501]" // a systemd service with PrivateTmp=
+	ContainerMountNS = "mnt:[4026532999]"
+	// ContainerRoot is a guest directory used as a container's root.
+	ContainerRoot = "/var/lib/docker/overlay2/c0ffee/merged"
+)
 
 // ProcFile writes a file relative to the fake /proc ("net/tcp", "modules").
 func (f *FS) ProcFile(rel, content string) *FS {

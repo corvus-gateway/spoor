@@ -206,3 +206,26 @@ func FuzzPoolRefs(f *testing.F) {
 		r.poolRefs(strings.Split(s, "\x00"))
 	})
 }
+
+// A systemd service with PrivateTmp= (its own mount namespace, the host's
+// root) is judged like a host process: an unpackaged program connected to
+// a mining port is Suspicious. The same in a real container (its own root
+// file system) stays Review.
+func TestSandboxedServiceIsHost(t *testing.T) {
+	fs := base(t)
+	fs.Namespace(1, checktest.HostMountNS, "/")
+	fs.File("/usr/local/bin/syncd", "\x7fELF", 0o755)
+	fs.Process(checktest.FakeProcess{PID: 300, PPID: 1, Comm: "syncd", Cmdline: []string{"/usr/local/bin/syncd"}, Exe: "/usr/local/bin/syncd", Sockets: []uint64{30}, MountNS: checktest.SandboxMountNS, Root: "/"})
+	fs.File(checktest.ContainerRoot+"/usr/local/bin/appd", "\x7fELF", 0o755)
+	fs.Process(checktest.FakeProcess{PID: 301, PPID: 1, Comm: "appd", Cmdline: []string{"/usr/local/bin/appd"}, Exe: "/usr/local/bin/appd", Sockets: []uint64{31}, MountNS: checktest.ContainerMountNS, Root: checktest.ContainerRoot})
+	fs.ProcFile("net/tcp", netFile(sock{"10.0.0.2:51000", "203.0.113.5:3333", "01", 30}, sock{"10.0.0.2:51001", "203.0.113.5:3333", "01", 31}))
+	got := checktest.Run(t, Check{}, fs.Context())
+	f := checktest.Want(t, got, check.Suspicious, "conn:/usr/local/bin/syncd port 3333")
+	if f.Evidence["container"] != "" {
+		t.Errorf("sandboxed service marked as container: %v", f.Evidence)
+	}
+	c := checktest.Want(t, got, check.Review, "conn:/usr/local/bin/appd port 3333")
+	if !strings.HasPrefix(c.Evidence["container"], "yes") {
+		t.Errorf("container evidence: %v", c.Evidence)
+	}
+}

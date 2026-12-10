@@ -385,3 +385,26 @@ func TestVersionedSocatName(t *testing.T) {
 		t.Errorf("a socat copy under another name is still called renamed: %q", k.Title)
 	}
 }
+
+// A systemd service with PrivateTmp= (its own mount namespace, the host's
+// root) is judged like any host process: an unpackaged listener in
+// /usr/sbin stays Suspicious. A real container's program (its own root
+// file system) is not compared with the host's packages.
+func TestSandboxedServiceIsHost(t *testing.T) {
+	fs := base(t)
+	fs.Namespace(1, checktest.HostMountNS, "/")
+	fs.File("/usr/sbin/backupd", "\x7fELF", 0o755)
+	fs.Process(checktest.FakeProcess{PID: 800, PPID: 1, Comm: "backupd", Cmdline: []string{"/usr/sbin/backupd"}, Exe: "/usr/sbin/backupd", Sockets: []uint64{3000}, MountNS: checktest.SandboxMountNS, Root: "/"})
+	fs.Process(checktest.FakeProcess{PID: 801, PPID: 1, Comm: "appd", Cmdline: []string{"/usr/sbin/appd"}, Exe: "/usr/sbin/appd", Sockets: []uint64{3001}, MountNS: checktest.ContainerMountNS, Root: checktest.ContainerRoot})
+	fs.File(checktest.ContainerRoot+"/usr/sbin/appd", "\x7fELF", 0o755)
+	fs.ProcFile("net/tcp", netFile(sock{"0.0.0.0:22", "", "0A", 1001}, sock{"0.0.0.0:9000", "", "0A", 3000}, sock{"0.0.0.0:9001", "", "0A", 3001}))
+	got := checktest.Run(t, Check{}, fs.Context())
+	f := checktest.Want(t, got, check.Suspicious, "tcp/9000 /usr/sbin/backupd")
+	if f.Evidence["container"] != "" {
+		t.Errorf("sandboxed service marked as container: %v", f.Evidence)
+	}
+	c := checktest.Want(t, got, check.Info, "tcp/9001 /usr/sbin/appd")
+	if c.Severity != check.Info || !strings.HasPrefix(c.Evidence["container"], "yes") {
+		t.Errorf("container listener: %+v", c)
+	}
+}

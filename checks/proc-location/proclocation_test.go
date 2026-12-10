@@ -179,7 +179,7 @@ func TestSelfExcluded(t *testing.T) {
 	fs2 := checktest.NewFS(t)
 	fs2.Process(checktest.FakeProcess{PID: 78, PPID: 1, Comm: "spoor", Cmdline: []string{"/tmp/spoor", "scan"}, Exe: "/tmp/spoor"})
 	ctx2 := fs2.Context()
-	r := &run{ctx: ctx2, byPID: map[int]*sysview.Process{}, items: map[string]*item{}, nsMemo: map[int]string{}, self: selfID{pid: 78}}
+	r := &run{ctx: ctx2, byPID: map[int]*sysview.Process{}, items: map[string]*item{}, self: selfID{pid: 78}}
 	if !r.self.is(ctx2, &sysview.Process{PID: 78, Exe: "/tmp/spoor"}) {
 		t.Error("own PID not recognized in run")
 	}
@@ -470,4 +470,37 @@ func FuzzShebangRun(f *testing.F) {
 			t.Fatalf("shebangRun(%q, %q, %d) = true", line, argv, i)
 		}
 	})
+}
+
+// A systemd service with PrivateTmp= runs in its own mount namespace but
+// on the host's root: it is judged like any host process (an unpackaged
+// program in /usr/bin, a "#!" script in /tmp read through its own view). A
+// real container's program is not compared with the host's packages.
+func TestSandboxedServiceIsHost(t *testing.T) {
+	fs := checktest.NewFS(t)
+	fs.File("/usr/bin/coreutils", "ELF", 0o755).Owned("/usr/bin/coreutils", "coreutils", "")
+	fs.File("/usr/bin/sysupdate", "ELF", 0o755)
+	fs.File("/tmp/kdevtmpfsi", "#!/usr/bin/coreutils --coreutils-prog-shebang=sleep\n", 0o755)
+	fs.File(checktest.ContainerRoot+"/usr/bin/appd", "ELF", 0o755)
+	for _, p := range []checktest.FakeProcess{
+		{PID: 1, Comm: "systemd", Cmdline: []string{"/sbin/init"}, Exe: "/usr/lib/systemd/systemd", MountNS: checktest.HostMountNS, Root: "/"},
+		{PID: 20, PPID: 1, Comm: "sysupdate", Cmdline: []string{"/usr/bin/sysupdate"}, Exe: "/usr/bin/sysupdate", MountNS: checktest.SandboxMountNS, Root: "/"},
+		{PID: 21, PPID: 1, Comm: "sleep", Cmdline: []string{"/usr/bin/coreutils", "--coreutils-prog-shebang=sleep", "/tmp/kdevtmpfsi", "9999"}, Exe: "/usr/bin/coreutils", MountNS: checktest.SandboxMountNS, Root: "/"},
+		{PID: 30, PPID: 1, Comm: "appd", Cmdline: []string{"/usr/bin/appd"}, Exe: "/usr/bin/appd", MountNS: checktest.ContainerMountNS, Root: checktest.ContainerRoot},
+		{PID: 31, PPID: 1, Comm: "x", Cmdline: []string{"/dev/shm/x"}, Exe: "/dev/shm/x", MountNS: checktest.ContainerMountNS, Root: checktest.ContainerRoot},
+	} {
+		fs.Process(p)
+	}
+	got := checktest.Run(t, Check{}, fs.Context())
+	f := checktest.Want(t, got, check.Review, "unowned:/usr/bin/sysupdate")
+	if f.Evidence["container"] != "" {
+		t.Errorf("sandboxed service marked as container: %v", f.Evidence)
+	}
+	checktest.Want(t, got, check.Suspicious, "script:/usr/bin/coreutils /tmp/kdevtmpfsi")
+	checktest.NoneAbout(t, got, check.Info, "appd")
+	// A container's program in /dev/shm stays Suspicious.
+	c := checktest.Want(t, got, check.Suspicious, "/dev/shm/x")
+	if !strings.HasPrefix(c.Evidence["container"], "yes") {
+		t.Errorf("container evidence: %v", c.Evidence)
+	}
 }

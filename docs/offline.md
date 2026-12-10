@@ -120,3 +120,14 @@ directory as `/host`.
 In 0.x, spoor looks at containers only from the host. Their processes and network connections
 are seen like any other process; the files of container images (under `/var/lib/docker`,
 `/var/lib/containers`, ...) are not checked.
+
+A process counts as "in a container" only when it has its own mount namespace *and* its root
+directory (`/proc/PID/root`, compared by device and inode) is neither PID 1's root nor the
+scanned root. Services that systemd sandboxes (`PrivateTmp=`, `ProtectSystem=`,
+`ProtectHome=`, `ReadOnlyPaths=`, ...) also run in their own mount namespace, but on the host's
+root file system, so their programs and libraries are host files and are judged as such (files
+they name are read through their own view, `/proc/PID/root`, so a private `/tmp` hides
+nothing). For processes in a container, the checks do not compare paths with the host's
+packages; temporary and hidden paths stay suspicious there too, because anyone who can create
+a mount namespace can also build such a "container". Without root, spoor cannot read other
+users' namespaces and treats every process as a host process.

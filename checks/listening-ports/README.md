@@ -41,6 +41,13 @@ daemon) and is not counted as a listener.
 | Suspicious | The listening program is in `/etc`, `/dev` or `/boot` and no package owns it | Programs are never kept there; Kinsing runs as `/etc/kinsing`. |
 | Suspicious | The listening program is in a system directory (`/usr/bin`, `/usr/sbin`, `/usr/lib*`, ...) but no package owns it | Backdoors hide under ordinary names. Only when a package database was found; never for processes inside containers (their paths are not host paths). |
 
+A process counts as in a container only when it has its own mount namespace
+and its root directory (`/proc/PID/root`, by device and inode) differs from
+PID 1's and the scanned root's. A service that systemd sandboxes
+(`PrivateTmp=`, `ProtectSystem=`, ...) runs in its own mount namespace on the
+host's root and is judged like any host process (see
+[docs/offline.md](../../docs/offline.md#containers-on-the-server)).
+
 Titles state facts in neutral words ("TCP port 3300 is open to the
 network; the program is a script interpreter (node)"); why that may
 matter is explained in the reason.

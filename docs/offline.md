@@ -131,3 +131,9 @@ nothing). For processes in a container, the checks do not compare paths with the
 packages; temporary and hidden paths stay suspicious there too, because anyone who can create
 a mount namespace can also build such a "container". Without root, spoor cannot read other
 users' namespaces and treats every process as a host process.
+
+Such a sandboxed process can also mount another file over a host path in its namespace
+(`unshare -m; mount --bind /tmp/x /usr/sbin/cron`). Where a check would trust the host's file at
+a path (its package, an unchanged package file on a malware list), it first compares the file the
+process sees there with the host's file by device and inode. A program or preloaded library that
+is not the host's file at its path is reported as Suspicious and never credited to a package.

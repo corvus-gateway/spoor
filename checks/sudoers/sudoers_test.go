@@ -330,3 +330,30 @@ func FuzzParseText(f *testing.F) {
 		}
 	})
 }
+
+// Oracle Cloud's Ubuntu images ship an agent sudoers file granting the
+// snap_daemon service account root commands without a password. It is a
+// platform default: Review, not Suspicious. The same rule in another file,
+// or for another service account, stays Suspicious.
+func TestVendorAgentSudoers(t *testing.T) {
+	const rule = "snap_daemon ALL=(root) NOPASSWD: SETENV: /usr/bin/systemctl, /usr/bin/cp, /usr/bin/apt-get\n"
+	setup := func(t *testing.T, file, content string) []check.Finding {
+		fsys := distro(t, "ubuntu2404")
+		pw, _ := os.ReadFile(fsys.Host("/etc/passwd"))
+		fsys.File("/etc/passwd", string(pw)+"snap_daemon:x:584788:584788::/nonexistent:/usr/bin/false\nwww-data2:x:34:34::/var/www:/usr/sbin/nologin\n", 0o644)
+		fsys.File(file, content, 0o440)
+		return checktest.Run(t, Check{}, fsys.Context())
+	}
+	got := setup(t, "/etc/sudoers.d/100-oracle-cloud-agent-users", rule)
+	f := checktest.Want(t, got, check.Review, "100-oracle-cloud-agent-users")
+	if f.Evidence["vendor"] != "Oracle Cloud Agent" {
+		t.Errorf("vendor evidence: %v", f.Evidence)
+	}
+	checktest.NoneAbout(t, got, check.Suspicious, "100-oracle-cloud-agent-users")
+
+	got = setup(t, "/etc/sudoers.d/99-x", rule)
+	checktest.Want(t, got, check.Suspicious, "99-x")
+
+	got = setup(t, "/etc/sudoers.d/100-oracle-cloud-agent-users", "www-data2 ALL=(ALL) NOPASSWD: ALL\n")
+	checktest.Want(t, got, check.Suspicious, "100-oracle-cloud-agent-users")
+}

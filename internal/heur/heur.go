@@ -90,9 +90,34 @@ func Scan(line string) []Hit {
 		if r.name == "ld-preload" && benignPreload(t) {
 			continue
 		}
+		if (r.name == "temp-exec" || r.name == "hidden-path") && redirectOnly(t, r.re) {
+			continue
+		}
 		out = append(out, Hit{Rule: r.name, Level: r.level, Desc: r.desc})
 	}
 	return out
+}
+
+// redirectOnly reports whether every match of re in line is the target of a
+// shell redirection ("2>> /tmp/job.log", "< /tmp/input"): writing a log to
+// /tmp is not running a program from there.
+func redirectOnly(line string, re *regexp.Regexp) bool {
+	locs := re.FindAllStringIndex(line, -1)
+	if len(locs) == 0 {
+		return false
+	}
+	for _, l := range locs {
+		start := l[0]
+		// The pattern may start with the delimiter before the path.
+		if start < len(line) && line[start] != '/' {
+			start++
+		}
+		before := strings.TrimRight(line[:start], " \t")
+		if !strings.HasSuffix(before, ">") && !strings.HasSuffix(before, "<") {
+			return false
+		}
+	}
+	return true
 }
 
 // preloadRe captures LD_PRELOAD values; allocatorRe matches memory

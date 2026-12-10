@@ -630,6 +630,10 @@ type procUse struct {
 	comms []string
 	other bool // some process runs in a container (another root file system)
 	host  bool // some process runs on the scanned system (possibly sandboxed)
+	// shadowedPID, when not 0, is a process on the scanned system with its
+	// own mount namespace that sees another file at lib than the scanned
+	// root has (something was mounted over it there).
+	shadowedPID int
 }
 
 // processes reads the environment of every running process.
@@ -680,6 +684,9 @@ func (r *run) processes() {
 					u.other = true
 				} else {
 					u.host = true
+					if u.shadowedPID == 0 && strings.HasPrefix(l, "/") && !strings.Contains(l, "$") && cont.Shadowed(pid, l) {
+						u.shadowedPID = pid
+					}
 				}
 			}
 		}
@@ -727,6 +734,16 @@ func (r *run) procFinding(u *procUse) check.Finding {
 	}
 	if !u.host {
 		ev["container"] = "yes"
+	}
+	if u.shadowedPID != 0 {
+		// The scanned root's file (and its package) says nothing about
+		// the library these programs load, so its evidence is not shown.
+		ev["shadowed"] = "yes (PID " + strconv.Itoa(u.shadowedPID) + " sees another file at this path than the system has)"
+		f.Severity = check.Suspicious
+		f.Reason = u.name + " forces this library into the listed programs, and the file they load is not the system's file at that path: it was mounted over the path (or exists only) in the programs' own mount namespace, which hides it from checks of the system's files."
+		f.Benign = "Very rare: a service whose unit mounts another library over a system path (BindReadOnlyPaths=) and preloads it."
+		f.Verify += "; sudo ls -liL " + check.Quote(fmt.Sprintf("/proc/%d/root%s", u.shadowedPID, u.lib)) + " " + check.Quote(u.lib)
+		return f
 	}
 	l := r.judge(u.lib)
 	for k, v := range l.evidence() {

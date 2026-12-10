@@ -408,3 +408,24 @@ func TestContainerRootPreload(t *testing.T) {
 	}
 	checktest.Want(t, got, check.Suspicious, "proc-env:LD_PRELOAD=/dev/shm/.x.so")
 }
+
+// A process in its own mount namespace on the host root can mount its own
+// library over a packaged one (unshare -m; mount --bind /tmp/.x.so
+// /usr/lib/x86_64-linux-gnu/libz.so.1) and preload that path. The packaged
+// file in the scanned root says nothing about what the process loads: the
+// finding is Suspicious and names no package. PID 1's root is the guest
+// directory /hostview here, standing in for what the namespace shows.
+func TestSandboxedShadowedPreload(t *testing.T) {
+	fs := debianFS(t)
+	lib := "/usr/lib/x86_64-linux-gnu/libz.so.1"
+	fs.File(lib, "ELF zlib", 0o644).Owned(lib, "zlib1g", "")
+	fs.File("/hostview"+lib, "ELF hook", 0o644)
+	fs.Process(checktest.FakeProcess{PID: 1, Comm: "systemd", Exe: "/usr/lib/systemd/systemd", MountNS: hostNS, Root: "/hostview"})
+	fs.Process(checktest.FakeProcess{PID: 900, Comm: "sshd", Exe: "/usr/sbin/sshd", MountNS: sandboxNS, Root: "/hostview"})
+	fs.ProcFile("900/environ", "LD_PRELOAD="+lib+"\x00")
+	got := checktest.Run(t, Check{}, fs.Context())
+	f := checktest.Want(t, got, check.Suspicious, "proc-env:LD_PRELOAD="+lib)
+	if f.Evidence["package"] != "" || !strings.HasPrefix(f.Evidence["shadowed"], "yes") {
+		t.Errorf("evidence %v", f.Evidence)
+	}
+}

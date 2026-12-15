@@ -1,6 +1,6 @@
 # Checks
 
-spoor has 22 checks. Each one looks at one kind of place where intruders leave traces and
+spoor has 23 checks. Each one looks at one kind of place where intruders leave traces and
 has its own page: what it reads, what it reports at which grade, known false positives and
 how to verify by hand. `spoor checks` prints the same list.
 
@@ -38,6 +38,7 @@ how to verify by hand. `spoor checks` prints the same list.
 | [systemd-units](../checks/systemd-units/README.md) | System-wide systemd services, timers, sockets, path units and drop-ins | [T1543.002](https://attack.mitre.org/techniques/T1543/002/), [T1053.006](https://attack.mitre.org/techniques/T1053/006/) | file | |
 | [user-autostart](../checks/user-autostart/README.md) | Per-user systemd units and desktop autostart entries | [T1543.002](https://attack.mitre.org/techniques/T1543/002/), [T1547.013](https://attack.mitre.org/techniques/T1547/013/) | file | |
 | [webshell](../checks/webshell/README.md) | Web shells in web roots | [T1505.003](https://attack.mitre.org/techniques/T1505/003/) | daily | |
+| [writable-exec](../checks/writable-exec/README.md) | Programs, scripts and libraries root runs automatically (services, cron, boot and shell start files, linker, PAM, sudo) that a non-root user can change | [T1574.010](https://attack.mitre.org/techniques/T1574/010/), [T1574.005](https://attack.mitre.org/techniques/T1574/005/) | file | |
 
 ## Grades
 

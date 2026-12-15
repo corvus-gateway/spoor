@@ -23,6 +23,10 @@ type source struct {
 	verify string // command showing the source
 	attack string // ATT&CK technique of the source
 	dir    bool   // the path is a directory whose entries are used
+	exec   bool   // the path is run as a program (shell scripts are followed)
+	// sourced: the path is read as shell code by root's shell (followed
+	// even without a "#!" line)
+	sourced bool
 }
 
 // target is a path with every source that makes it matter.
@@ -48,12 +52,38 @@ type collector struct {
 	capped  bool
 	unread  []string // sources that could not be read
 	ldSeen  map[string]bool
-	sysPath []string // directories systemd searches for bare program names
+	sysPath []string        // directories systemd searches for bare program names
+	depth   map[string]int  // how many scripts deep a path was found (0: not through a script)
+	root    map[string]bool // names of uid 0 accounts, and "0"
 }
 
 func newCollector(ctx *check.Context) *collector {
-	return &collector{ctx: ctx, byPath: map[string]*target{}, ldSeen: map[string]bool{},
-		sysPath: []string{"/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin"}}
+	c := &collector{ctx: ctx, byPath: map[string]*target{}, ldSeen: map[string]bool{}, depth: map[string]int{},
+		sysPath: []string{"/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin"},
+		root:    map[string]bool{"root": true, "0": true}}
+	if us, err := ctx.Root.Users(); err == nil {
+		for _, u := range us {
+			if u.UID == 0 && u.Name != "" {
+				c.root[u.Name] = true
+			}
+		}
+	}
+	return c
+}
+
+// isRoot reports whether user (a name or number) is root: "root", "0" or
+// any other account with uid 0 ("toor"), which an intruder may add to
+// hide a root service or cron job behind an innocent name.
+func (c *collector) isRoot(user string) bool { return c.root[strings.TrimSpace(user)] }
+
+// collect runs every collector, then follows the shell scripts found.
+func (c *collector) collect() {
+	for _, step := range []func(){c.systemd, c.cron, c.initScripts, c.shells, c.linker, c.pam, c.sudo, c.rootDirs, c.rootPath, c.follow} {
+		if c.ctx.Err() != nil {
+			return
+		}
+		step()
+	}
 }
 
 // add records that s makes path p matter. Paths with shell variables,
@@ -158,30 +188,14 @@ var shellWords = map[string]bool{
 	"local": true, "trap": true, "wait": true, "ulimit": true, "umask": true, ":": true, "let": true, "declare": true, "sleep": true,
 }
 
-// programs returns the programs and scripts a shell command line starts:
-// for every simple command (split at ; & | && || and parentheses), the
-// program, the script an interpreter runs, and the program inline shell
-// code starts. Bare names are looked up in search.
+// programs returns the programs and scripts a command line run by root
+// starts (see cmdPrograms; run-parts directories left out); bare names
+// are looked up in search.
 func (c *collector) programs(cmd string, search []string) []string {
 	var out []string
-	for _, seg := range splitShell(cmd) {
-		argv := dropRedirects(systemdunits.SplitCommand(seg))
-		for len(argv) > 0 && keyword[argv[0]] {
-			argv = argv[1:]
-		}
-		if len(argv) == 0 {
-			continue
-		}
-		for _, p := range []string{argv[0], systemdunits.MainProgram(argv), systemdunits.InlineProgram(argv)} {
-			if p == "" {
-				continue
-			}
-			if !strings.HasPrefix(p, "/") {
-				p = c.lookPath(p, search)
-			}
-			if p != "" {
-				out = appendUnique(out, p)
-			}
+	for _, f := range c.cmdPrograms(cmd, &shellEnv{search: search}, 0, nil) {
+		if !f.dir {
+			out = append(out, f.path)
 		}
 	}
 	return out
@@ -270,6 +284,7 @@ func (c *collector) systemd() {
 	for _, d := range systemdunits.UnitDirs {
 		if st, err := c.ctx.Root.Stat(d); err == nil && st.IsDir() && !strings.HasSuffix(d, ".control") {
 			c.add(d, source{role: ", where systemd looks for the services it starts as root", desc: "systemd unit directory", attack: "T1543.002", dir: true})
+			c.dropinDirs(d)
 		}
 	}
 	for _, name := range names {
@@ -326,7 +341,8 @@ func (c *collector) unit(u systemdunits.UnitFile, dropins []systemdunits.UnitFil
 		}
 	}
 	entries = systemdunits.ExpandHome(entries, "/root")
-	user, dynamic := "", false
+	user, dynamic, wd := "", false, ""
+	var envs []string
 	execs := map[string][]string{} // key -> commands, "Key=" resets
 	var keys []string
 	var envFiles []string
@@ -336,6 +352,14 @@ func (c *collector) unit(u systemdunits.UnitFile, dropins []systemdunits.UnitFil
 			user = e.Value
 		case e.Key == "DynamicUser":
 			dynamic = yes(e.Value)
+		case e.Key == "WorkingDirectory" && e.Section == "Service":
+			wd = strings.TrimPrefix(strings.TrimSpace(e.Value), "-")
+		case e.Key == "Environment":
+			if strings.TrimSpace(e.Value) == "" {
+				envs = nil
+				continue
+			}
+			envs = append(envs, systemdunits.SplitCommand(e.Value)...)
 		case systemdunits.IsExecKey(e.Key):
 			if _, seen := execs[e.Key]; !seen {
 				keys = append(keys, e.Key)
@@ -353,12 +377,13 @@ func (c *collector) unit(u systemdunits.UnitFile, dropins []systemdunits.UnitFil
 			envFiles = append(envFiles, strings.TrimPrefix(strings.TrimSpace(e.Value), "-"))
 		}
 	}
-	unitRoot := !dynamic && (user == "" || user == "root" || user == "0")
-	if user == "" && dynamic {
-		unitRoot = false
+	unitRoot := !dynamic && (user == "" || c.isRoot(user))
+	if !strings.HasPrefix(wd, "/") {
+		wd = "" // "~" (the user's home) or a specifier
 	}
 	runs := ", which systemd runs as root (" + u.Unit + ")"
 	from := strings.Join(files, " ")
+	anyRoot := unitRoot
 	for _, k := range keys {
 		for _, v := range execs[k] {
 			prefix := v[:len(v)-len(strings.TrimLeft(v, "-@:+!| \t"))]
@@ -366,24 +391,28 @@ func (c *collector) unit(u systemdunits.UnitFile, dropins []systemdunits.UnitFil
 			if !asRoot {
 				continue
 			}
+			anyRoot = true
 			argv := systemdunits.SplitCommand(systemdunits.StripPrefixes(v))
 			if len(argv) == 0 {
 				continue
 			}
-			for _, p := range []string{argv[0], systemdunits.MainProgram(argv), systemdunits.InlineProgram(argv)} {
-				if p != "" && !strings.HasPrefix(p, "/") {
-					p = c.lookPath(p, c.sysPath)
-				}
-				if p != "" {
-					c.add(p, source{role: runs, desc: "systemd " + u.Unit + " " + k, file: firstFile(from), verify: verify, attack: "T1543.002"})
-				}
+			if strings.Contains(prefix, "@") {
+				argv = append(argv[:1:1], argv[min(2, len(argv)):]...) // "@prog argv0 args"
+			}
+			env := &shellEnv{search: c.sysPath, cwd: wd}
+			for _, f := range c.argvPrograms(argv, env, 0, nil) {
+				c.addFound(f, source{role: runs, desc: "systemd " + u.Unit + " " + k, file: firstFile(from), verify: verify, attack: "T1543.002", exec: true}, 0)
 			}
 		}
 	}
-	if unitRoot {
+	if anyRoot {
 		for _, p := range envFiles {
 			c.add(p, source{role: ", which sets the environment (LD_PRELOAD, PATH) of " + u.Unit + ", run as root", desc: "systemd " + u.Unit + " EnvironmentFile", file: firstFile(from), verify: verify, attack: "T1543.002"})
+			if b, ok := c.read(p); ok {
+				envs = append(envs, envFileVars(b)...)
+			}
 		}
+		c.environment(envs, u.Unit+" (run as root)", "systemd "+u.Unit+" environment", firstFile(from), verify, "T1543.002")
 	}
 }
 
@@ -409,18 +438,17 @@ func (c *collector) cron() {
 		c.crontab(p, cron.System, "")
 	}
 	seen := map[string]bool{}
+	var roots []string
+	for n := range c.root {
+		if n != "0" {
+			roots = append(roots, n)
+		}
+	}
+	sort.Strings(roots)
 	for _, d := range cron.UserDirs() {
-		p := path.Join(d, "root")
-		if r, err := c.ctx.Root.Resolve(p); err == nil {
-			if seen[r] {
-				continue
-			}
-			seen[r] = true
+		for _, name := range roots {
+			c.userCrontab(d, name, seen)
 		}
-		if st, err := c.ctx.Root.Stat(p); err == nil && st.IsDir() {
-			continue
-		}
-		c.crontab(p, cron.User, "root")
 	}
 	for _, d := range cron.ScriptDirs() {
 		if st, err := c.ctx.Root.Stat(d); err != nil || !st.IsDir() {
@@ -429,9 +457,25 @@ func (c *collector) cron() {
 		every := strings.TrimPrefix(d, "/etc/cron.")
 		c.add(d, source{role: ", whose scripts cron runs as root " + every, desc: "cron runs every script in " + d, verify: "ls -la " + check.Quote(d), attack: "T1053.003", dir: true})
 		for _, p := range c.files(d) {
-			c.add(p, source{role: ", which cron runs as root " + every + " (" + d + ")", desc: "cron " + d, verify: "ls -la " + check.Quote(d), attack: "T1053.003"})
+			c.add(p, source{role: ", which cron runs as root " + every + " (" + d + ")", desc: "cron " + d, verify: "ls -la " + check.Quote(d), attack: "T1053.003", exec: true})
 		}
 	}
+}
+
+// userCrontab collects the per-user crontab of name (a uid 0 account) in
+// directory d.
+func (c *collector) userCrontab(d, name string, seen map[string]bool) {
+	p := path.Join(d, name)
+	if r, err := c.ctx.Root.Resolve(p); err == nil {
+		if seen[r] {
+			return
+		}
+		seen[r] = true
+	}
+	if st, err := c.ctx.Root.Stat(p); err == nil && st.IsDir() {
+		return
+	}
+	c.crontab(p, cron.User, name)
 }
 
 // crontab collects the programs of root's jobs in one crontab. owner is
@@ -442,23 +486,41 @@ func (c *collector) crontab(p string, f cron.Format, owner string) {
 		return
 	}
 	jobs, vars := cron.Parse(b, f)
-	search := []string{"/usr/bin", "/bin"}
-	for _, v := range vars {
-		if v.Name == "PATH" {
-			search = strings.Split(v.Value, ":")
+	rootJobs := false
+	for _, j := range jobs {
+		if f != cron.System || c.isRoot(j.User) {
+			rootJobs = true
 		}
+	}
+	if !rootJobs {
+		return
 	}
 	verify := "cat " + check.Quote(p)
 	if owner != "" {
 		verify = "sudo crontab -l -u " + check.Quote(owner)
 	}
+	search := []string{"/usr/bin", "/bin"}
+	for _, v := range vars {
+		val := strings.Trim(strings.TrimSpace(v.Value), `"'`)
+		switch v.Name {
+		case "PATH":
+			search = strings.Split(val, ":")
+			for _, d := range search {
+				c.add(d, source{role: ", which is in the PATH of root's cron jobs (" + p + "), so a program put there runs as root instead of the one a job names", desc: "PATH of cron " + p + " line " + itoa(v.Line), file: p, verify: verify, attack: "T1574.007", dir: true})
+			}
+		case "SHELL":
+			c.add(val, source{role: ", the shell cron runs root's jobs with (" + p + ")", desc: "SHELL of cron " + p + " line " + itoa(v.Line), file: p, verify: verify, attack: "T1053.003", exec: true})
+		case "BASH_ENV", "ENV":
+			c.add(val, source{role: ", which the shell of root's cron jobs reads first (" + v.Name + " in " + p + ")", desc: v.Name + " of cron " + p + " line " + itoa(v.Line), file: p, verify: verify, attack: "T1053.003", sourced: true})
+		}
+	}
 	for _, j := range jobs {
-		if f == cron.System && j.User != "root" && j.User != "0" {
+		if f == cron.System && !c.isRoot(j.User) {
 			continue
 		}
 		cmd := cronCommand(j.Cmd)
-		for _, prog := range c.programs(cmd, search) {
-			c.add(prog, source{role: ", which cron runs as root (" + p + ")", desc: "cron " + p + " line " + itoa(j.Line), file: p, verify: verify, attack: "T1053.003"})
+		for _, fd := range c.cmdPrograms(cmd, &shellEnv{search: search}, 0, nil) {
+			c.addFound(fd, source{role: ", which cron runs as root (" + p + ")", desc: "cron " + p + " line " + itoa(j.Line), file: p, verify: verify, attack: "T1053.003", exec: true}, 0)
 		}
 	}
 }
@@ -483,7 +545,7 @@ func cronCommand(s string) string {
 func (c *collector) initScripts() {
 	for _, d := range []string{"/etc/init.d", "/etc/rc.d/init.d"} {
 		for _, p := range c.files(d) {
-			c.add(p, source{role: ", which runs as root when its service starts (SysV init script)", desc: "init script " + p, verify: "ls -l " + check.Quote(p), attack: "T1037.004"})
+			c.add(p, source{role: ", which runs as root when its service starts (SysV init script)", desc: "init script " + p, verify: "ls -l " + check.Quote(p), attack: "T1037.004", exec: true})
 		}
 	}
 	for _, p := range []string{"/etc/rc.local", "/etc/rc.d/rc.local"} {
@@ -496,9 +558,10 @@ func (c *collector) initScripts() {
 		if !ok {
 			continue
 		}
+		env := &shellEnv{search: c.sysPath}
 		for _, l := range systemdunits.ScriptLines(b) {
-			for _, prog := range c.programs(l, []string{"/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin"}) {
-				c.add(prog, source{role: ", which " + p + " runs as root at every boot", desc: "rc.local " + p, file: p, verify: "cat " + check.Quote(p), attack: "T1037.004"})
+			for _, fd := range c.cmdPrograms(l, env, 0, nil) {
+				c.addFound(fd, source{role: ", which " + p + " runs as root at every boot", desc: "rc.local " + p, file: p, verify: "cat " + check.Quote(p), attack: "T1037.004", exec: true}, 0)
 			}
 		}
 	}
@@ -511,26 +574,24 @@ func (c *collector) shells() {
 		if _, err := c.ctx.Root.Lstat(p); err != nil {
 			continue
 		}
-		c.add(p, source{role: ", which every login shell reads, root's too", desc: "shell start file " + p, verify: "cat " + check.Quote(p), attack: "T1546.004"})
+		c.add(p, source{role: ", which every login shell reads, root's too", desc: "shell start file " + p, verify: "cat " + check.Quote(p), attack: "T1546.004", sourced: p != "/etc/environment"})
 	}
 	if st, err := c.ctx.Root.Stat("/etc/profile.d"); err == nil && st.IsDir() {
 		c.add("/etc/profile.d", source{role: ", whose scripts every login shell runs, root's too", desc: "shell start directory /etc/profile.d", verify: "ls -la /etc/profile.d", attack: "T1546.004", dir: true})
 		for _, p := range c.files("/etc/profile.d") {
-			c.add(p, source{role: ", which every login shell runs, root's too (/etc/profile.d)", desc: "shell start file " + p, verify: "cat " + check.Quote(p), attack: "T1546.004"})
+			c.add(p, source{role: ", which every login shell runs, root's too (/etc/profile.d)", desc: "shell start file " + p, verify: "cat " + check.Quote(p), attack: "T1546.004", sourced: strings.HasSuffix(p, ".sh")})
 		}
 	}
 	homes := []string{"/root"}
-	if us, err := c.ctx.Root.Users(); err == nil {
-		for _, u := range us {
-			if u.UID == 0 && strings.HasPrefix(u.Home, "/") && path.Clean(u.Home) != "/" {
-				homes = appendUnique(homes, path.Clean(u.Home))
-			}
+	for _, u := range c.rootUsers() {
+		if strings.HasPrefix(u.Home, "/") && path.Clean(u.Home) != "/" {
+			homes = appendUnique(homes, path.Clean(u.Home))
 		}
 	}
 	for _, h := range homes {
 		for _, f := range []string{".bashrc", ".profile", ".bash_profile", ".bash_login", ".zshrc"} {
 			p := path.Join(h, f)
-			c.add(p, source{role: ", which root's shell reads", desc: "root's shell start file", verify: "sudo cat " + check.Quote(p), attack: "T1546.004"})
+			c.add(p, source{role: ", which root's shell reads", desc: "root's shell start file", verify: "sudo cat " + check.Quote(p), attack: "T1546.004", sourced: f != ".zshrc"})
 		}
 	}
 }
@@ -627,7 +688,7 @@ func (c *collector) pam() {
 			c.add(m, source{role: ", which login services load as root (" + p + ")", desc: "PAM module in " + p, file: p, verify: verify, attack: "T1556.003"})
 		}
 		for _, x := range progs {
-			c.add(x, source{role: ", which PAM runs as root at login (" + p + ")", desc: "pam_exec program in " + p, file: p, verify: verify, attack: "T1556.003"})
+			c.add(x, source{role: ", which PAM runs as root at login (" + p + ")", desc: "pam_exec program in " + p, file: p, verify: verify, attack: "T1556.003", exec: true})
 		}
 	}
 }
@@ -662,7 +723,7 @@ func (c *collector) sudo() {
 			if cm.NoPasswd {
 				how += " without a password"
 			}
-			c.add(w[0], source{role: ", which " + who + " " + how + " (" + r.File + ")", desc: "sudo rule for " + who + " in " + r.File + " line " + itoa(r.Line), file: r.File, verify: "sudo grep -n " + check.Quote(w[0]) + " " + check.Quote(r.File), attack: "T1548.003"})
+			c.add(w[0], source{role: ", which " + who + " " + how + " (" + r.File + ")", desc: "sudo rule for " + who + " in " + r.File + " line " + itoa(r.Line), file: r.File, verify: "sudo grep -n " + check.Quote(w[0]) + " " + check.Quote(r.File), attack: "T1548.003", exec: true})
 		}
 	}
 }

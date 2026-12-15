@@ -38,7 +38,9 @@ func (Check) Meta() check.Meta {
 		Watch: []string{"/etc/systemd/system", "/usr/lib/systemd/system", "/lib/systemd/system", "/usr/local/lib/systemd/system",
 			"/etc/crontab", "/etc/cron.d", "/etc/cron.hourly", "/etc/cron.daily", "/etc/cron.weekly", "/etc/cron.monthly",
 			"/var/spool/cron", "/var/spool/cron/crontabs", "/etc/init.d", "/etc/rc.local", "/etc/profile", "/etc/profile.d",
-			"/etc/ld.so.preload", "/etc/ld.so.conf", "/etc/ld.so.conf.d", "/etc/pam.d", "/etc/sudoers", "/etc/sudoers.d", "/root"},
+			"/etc/ld.so.preload", "/etc/ld.so.conf", "/etc/ld.so.conf.d", "/etc/pam.d", "/etc/sudoers", "/etc/sudoers.d", "/root",
+			"/etc/environment", "/etc/login.defs", "/etc/update-motd.d", "/etc/logrotate.d", "/etc/apt/apt.conf.d", "/etc/systemd/system-generators",
+			"/etc/systemd/system.conf", "/etc/systemd/system.conf.d", "/usr/local/sbin", "/usr/local/bin"},
 		NeedsProc: false,
 	}
 }
@@ -46,11 +48,9 @@ func (Check) Meta() check.Meta {
 // Run collects what root runs automatically and checks who can change it.
 func (c Check) Run(ctx *check.Context) ([]check.Finding, error) {
 	col := newCollector(ctx)
-	for _, step := range []func(){col.systemd, col.cron, col.initScripts, col.shells, col.linker, col.pam, col.sudo} {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		step()
+	col.collect()
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
 	}
 	if col.capped {
 		ctx.Note("writable-exec: more than %d paths; the rest were not checked", maxTargets)

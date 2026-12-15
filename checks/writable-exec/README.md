@@ -14,7 +14,11 @@ runs the file: [T1543.002](https://attack.mitre.org/techniques/T1543/002/)
 scripts), [T1546.004](https://attack.mitre.org/techniques/T1546/004/) (shell
 start files), [T1574.006](https://attack.mitre.org/techniques/T1574/006/)
 (dynamic linker), [T1556.003](https://attack.mitre.org/techniques/T1556/003/)
-(PAM), [T1548.003](https://attack.mitre.org/techniques/T1548/003/) (sudo).
+(PAM), [T1548.003](https://attack.mitre.org/techniques/T1548/003/) (sudo),
+[T1574.007](https://attack.mitre.org/techniques/T1574/007/) (`PATH` and
+library search directories), [T1546](https://attack.mitre.org/techniques/T1546/)
+(login and network hooks), [T1546.016](https://attack.mitre.org/techniques/T1546/016/)
+(apt hooks), [T1053](https://attack.mitre.org/techniques/T1053/) (logrotate).
 
 The other checks look at *what* such files contain and *where* they live.
 This one looks at *who can change them*. An intruder who gets a web shell
@@ -33,13 +37,30 @@ finding lists every place that uses it):
 
 | Source | Paths checked |
 | --- | --- |
-| systemd system units (the unit directories of the [systemd-units](../systemd-units/README.md) check; masked units skipped, the highest-priority file per unit name) | The unit file and every drop-in that applies (whoever changes them can set `User=root`), for **every** unit. For units that run as root (no `User=`, `User=root` or `0`, and not `DynamicUser=yes`): the program of every `Exec*=` line, the script passed to a shell or interpreter (`sh`, `bash`, `python*`, `perl`, `php`, `node`, `ruby`, ...), the program inline `sh -c '...'` code starts, and `EnvironmentFile=` files (they can set `LD_PRELOAD` or `PATH`). In units with `User=`, `Exec*=` lines with the `+` or `!` prefix run as root and count too. `ExecStart=` resets are honoured; bare program names are looked up where systemd looks. The unit directories themselves. |
-| cron | Root's jobs in `/etc/crontab`, `/etc/anacrontab`, `/etc/cron.d/*` (user field `root`) and root's own crontab (`/var/spool/cron/crontabs/root`, `/var/spool/cron/root`, `/var/spool/cron/tabs/root`): the program of every simple command (split at `;`, `&&`, `\|\|`, `\|`), interpreted scripts and inline `sh -c` programs; bare names are looked up in the crontab's `PATH`. The scripts in `/etc/cron.{hourly,daily,weekly,monthly}` and those directories. Crontab files themselves are not checked: cron refuses crontabs that are not root's or that others can write. |
+| systemd system units (the unit directories of the [systemd-units](../systemd-units/README.md) check; masked units skipped, the highest-priority file per unit name) | The unit file and every drop-in that applies (whoever changes them can set `User=root`), for **every** unit. For units that run as root (no `User=`, `User=` naming any uid 0 account, and not `DynamicUser=yes`): what every `Exec*=` line runs (see *Command lines* below; a relative script such as `node server.js` is resolved against `WorkingDirectory=`), `EnvironmentFile=` files, and what `Environment=` and those files point to: `LD_PRELOAD` libraries, `LD_LIBRARY_PATH` and `PATH` directories, `BASH_ENV`/`ENV` files. In units with `User=`, `Exec*=` lines with the `+` or `!` prefix run as root and count too. `ExecStart=` resets are honoured; bare program names are looked up where systemd looks. The unit directories themselves and their drop-in directories (`ssh.service.d/`, even when empty). |
+| cron | Root's jobs in `/etc/crontab`, `/etc/anacrontab`, `/etc/cron.d/*` (user field `root` or any other uid 0 account) and the own crontabs of root and every uid 0 account (`/var/spool/cron/crontabs/`, `/var/spool/cron/`, `/var/spool/cron/tabs/`): what every command runs (see *Command lines*); bare names are looked up in the crontab's `PATH`. In crontabs with root jobs, the `PATH` directories themselves, the `SHELL=` program and `BASH_ENV=`/`ENV=` files. The scripts in `/etc/cron.{hourly,daily,weekly,monthly}` and those directories. Crontab files themselves are not checked: cron refuses crontabs that are not root's or that others can write. |
 | Boot scripts | `/etc/init.d/*`, `/etc/rc.d/init.d/*`; `/etc/rc.local` and `/etc/rc.d/rc.local` when executable, and the programs their lines start. |
+| Event hooks | The directories and programs of systemd generators (run at boot and every `daemon-reload`), `system-shutdown/` and `system-sleep/`, `/etc/update-motd.d/` (run at every login by `pam_motd`), network hooks (`/etc/network/if-*.d/`, `/etc/NetworkManager/dispatcher.d/`, dhclient hooks); `/etc/logrotate.conf`, `/etc/logrotate.d/` and what their `prerotate`/`postrotate` scripts run; `/etc/apt/apt.conf(.d)` and what their `Pre-Invoke`/`Post-Invoke` commands run; `/etc/systemd/system.conf(.d)` and what `DefaultEnvironment=` points to. |
+| Root's `PATH` | The default `PATH` directories (`/usr/local/sbin` ... `/bin`), the `PATH` of `/etc/environment` and `ENV_SUPATH` of `/etc/login.defs`: a program put in one of them shadows the one root means. |
 | Shell start files | `/etc/profile`, `/etc/profile.d/` and its files, `/etc/bash.bashrc`, `/etc/bashrc`, `/etc/environment`, and `.bashrc`, `.profile`, `.bash_profile`, `.bash_login`, `.zshrc` in the home of every UID 0 account (and `/root`), also when they do not exist yet. |
 | Dynamic linker | `/etc/ld.so.preload` and every library it lists; `/etc/ld.so.conf`, the files it includes, `/etc/ld.so.conf.d/` and its files, and every library directory they list (a library dropped into a writable directory there is loaded by programs run as root). |
 | PAM | Modules named by absolute path in `/etc/pam.conf` and `/etc/pam.d/*`, and the programs and scripts of `pam_exec.so` rules. |
 | sudo | The program of every command a sudo rule lets users run as root (`/etc/sudoers` and its includes). A user who may run `/home/deploy/restart.sh` as root and can edit it is root. |
+| Scripts root runs | Every shell script found above (a `sh`/`bash`/... `#!` line, or a file a shell sources) is read in turn, up to 3 levels deep and 1000 scripts: absolute programs its lines run, the scripts and sourced files they name, and programs named through simple variables (`NAME=app; DAEMON=/opt/$NAME/bin/$NAME; start-stop-daemon --exec $DAEMON`). Bare names are not looked up inside scripts (their `PATH` is not known; root's `PATH` directories are checked on their own), here-document bodies are skipped, and scripts for other interpreters (Python, Perl) are not read. A relative path counts only when the file exists. |
+
+**Command lines** (systemd `Exec*=`, cron jobs, `rc.local`, scripts): each
+simple command (split at `;`, `&&`, `||`, `|`, newlines, `( )`) counts with
+its program, and through wrappers the command it runs: `env`, `nice`,
+`ionice`, `nohup`, `setsid`, `exec`, `timeout`, `flock` (also `-c`),
+`stdbuf`, `taskset`, `chrt`, `xargs`, `chronic`, `systemd-cat`, `sudo` and
+`doas` (unless `-u` names another user), `su [root] -c`, `runuser -u root`,
+`start-stop-daemon --exec/--startas` (unless `--chuid` names another user)
+and RHEL's `daemon`. Interpreters count with the script they run (relative
+scripts against `cd DIR` earlier on the line or `WorkingDirectory=`, as in
+`cd /var/www/app && php artisan schedule:run`), shells with every command of
+their `-c` code, `. FILE`/`source FILE` with the file, and `run-parts DIR`
+with the directory and every file in it. Commands run as another user
+(`sudo -u deploy`, `runuser -u www-data`, `su - postgres -c`) are left out.
 
 For each path, every component from `/` to the file is looked at with
 `lstat`, following symbolic links inside the scanned root (each link and

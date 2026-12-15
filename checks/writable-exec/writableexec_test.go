@@ -492,3 +492,20 @@ func TestMissingFileWording(t *testing.T) {
 		t.Errorf("reason %q", f.Reason)
 	}
 }
+
+func TestVerifyShowsACL(t *testing.T) {
+	// namei and ls do not show ACL entries; the check command must, or
+	// the admin cannot see why the finding was made.
+	fs := newFS(t)
+	ctx := fs.Context()
+	nm := loadNames(ctx.Root)
+	tg := &target{path: "/opt/acl/a.sh", srcs: []source{{role: ", which cron runs as root", desc: "cron /etc/cron.d/acl line 1", verify: "cat /etc/cron.d/acl"}}}
+	r := result{final: "/opt/acl/a.sh", grants: []grant{{kind: kindUser, id: deployUID, via: "/opt/acl/a.sh", how: "/opt/acl/a.sh has an ACL entry letting user deploy write", acl: true}}}
+	f := finding(ctx, nm, tg, r)
+	if !strings.Contains(f.Verify, "getfacl /opt/acl/a.sh") {
+		t.Errorf("verify = %q", f.Verify)
+	}
+	if f.Severity != check.Review {
+		t.Errorf("severity = %v", f.Severity)
+	}
+}

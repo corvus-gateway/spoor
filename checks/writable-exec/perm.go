@@ -48,6 +48,7 @@ type grant struct {
 	id   int    // uid or gid
 	via  string // the path component that allows it
 	how  string // plain words: "owned by deploy", "mode drwxrwxrwx"
+	acl  bool   // granted by an ACL entry (ls and namei do not show it)
 }
 
 // walker decides who can change guest paths, with Lstat results cached
@@ -207,12 +208,12 @@ func (w *walker) writers(p string, n *node) []grant {
 	if n.acl != nil && n.acl.maskAllows() {
 		for _, e := range n.acl.users {
 			if e.perm&2 != 0 && !w.rootUIDs[e.id] {
-				out = append(out, grant{kind: kindUser, id: e.id, via: p, how: p + " has an ACL entry letting user " + w.names.user(e.id) + " write"})
+				out = append(out, grant{kind: kindUser, id: e.id, via: p, how: p + " has an ACL entry letting user " + w.names.user(e.id) + " write", acl: true})
 			}
 		}
 		for _, e := range n.acl.groups {
 			if e.perm&2 != 0 && !w.rootGIDs[e.id] {
-				out = append(out, grant{kind: kindGroup, id: e.id, via: p, how: p + " has an ACL entry letting group " + w.names.group(e.id) + " write"})
+				out = append(out, grant{kind: kindGroup, id: e.id, via: p, how: p + " has an ACL entry letting group " + w.names.group(e.id) + " write", acl: true})
 			}
 		}
 	}

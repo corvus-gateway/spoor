@@ -283,6 +283,15 @@ func finding(ctx *check.Context, nm *names, t *target, r result) check.Finding {
 	if r.missing == "" {
 		f.Verify += "; ls -ld " + q
 	}
+	var aclPaths []string
+	for _, g := range r.grants {
+		if g.acl {
+			aclPaths = appendUnique(aclPaths, g.via)
+		}
+	}
+	for _, a := range aclPaths {
+		f.Verify += "; getfacl " + check.Quote(a)
+	}
 	for _, s := range t.srcs {
 		if s.verify != "" {
 			f.Verify += "; " + s.verify

@@ -308,7 +308,7 @@ false positives and how to verify by hand ([overview](docs/checks.md)).
 | [systemd-units](checks/systemd-units/README.md) | System-wide systemd services, timers and drop-ins | T1543.002, T1053.006 | Info – Suspicious |
 | [user-autostart](checks/user-autostart/README.md) | Per-user systemd units and desktop autostart entries | T1543.002, T1547.013 | Info – Suspicious |
 | [webshell](checks/webshell/README.md) | Web shells in web roots | T1505.003 | Review – Suspicious |
-| [writable-exec](checks/writable-exec/README.md) | Programs and scripts root runs automatically that a non-root user can change | T1574.010, T1574.005 | Review – Suspicious |
+| [writable-exec](checks/writable-exec/README.md) | Programs and scripts root runs automatically that a non-root user can change | T1574.010, T1574.005 | Info – Suspicious |
 
 "Malicious" is given only when a file's SHA-256 is on a known-malware list. "Live only" checks
 read running processes and are skipped in offline scans.

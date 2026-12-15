@@ -296,10 +296,31 @@ func loadNames(root *sysview.Root) *names {
 			nm.members[g.GID] = appendUnique(nm.members[g.GID], m)
 		}
 	}
-	for _, m := range nm.members {
-		sort.Strings(m)
+	// uid 0 accounts are root: a group whose members are all root gives
+	// nobody else anything, and naming root as a member only confuses.
+	zero := map[string]bool{}
+	for _, u := range us {
+		if u.UID == 0 {
+			zero[u.Name] = true
+		}
+	}
+	for g, m := range nm.members {
+		kept := m[:0]
+		for _, n := range m {
+			if !zero[n] {
+				kept = append(kept, n)
+			}
+		}
+		sort.Strings(kept)
+		nm.members[g] = kept
 	}
 	return nm
+}
+
+// hasAccount reports whether an account on the scanned system has uid.
+func (nm *names) hasAccount(uid int) bool {
+	_, ok := nm.users[uid]
+	return ok
 }
 
 func (nm *names) user(uid int) string {
@@ -328,6 +349,9 @@ func (nm *names) who(g grant) string {
 			return fmt.Sprintf("group %s (members: %s and %d more)", nm.group(g.id), strings.Join(m[:8], ", "), len(m)-8)
 		}
 		return "group " + nm.group(g.id) + " (members: " + strings.Join(m, ", ") + ")"
+	}
+	if !nm.hasAccount(g.id) {
+		return nm.user(g.id)
 	}
 	return "user " + nm.user(g.id)
 }

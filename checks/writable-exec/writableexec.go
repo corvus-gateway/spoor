@@ -163,10 +163,19 @@ func appendSource(ss []source, s source) []source {
 // finding builds the finding for one changeable path.
 func finding(ctx *check.Context, nm *names, t *target, r result) check.Finding {
 	everyone := false
+	// ghost: every grant is an owner uid no account has (an archive
+	// unpacked as root keeps the uid of whoever built it).
+	ghost := true
+	var ghosts []string
 	var who, whoKeys, hows []string
 	for _, g := range r.grants {
 		if g.kind == kindEveryone {
 			everyone = true
+		}
+		if g.kind == kindUser && !nm.hasAccount(g.id) {
+			ghosts = appendUnique(ghosts, strconv.Itoa(g.id))
+		} else {
+			ghost = false
 		}
 		who = appendUnique(who, nm.who(g))
 		hows = appendUnique(hows, g.how)
@@ -174,6 +183,9 @@ func finding(ctx *check.Context, nm *names, t *target, r result) check.Finding {
 		switch g.kind {
 		case kindUser:
 			k = "user:" + nm.user(g.id)
+			if !nm.hasAccount(g.id) {
+				k = "uid:" + strconv.Itoa(g.id)
+			}
 		case kindGroup:
 			k = "group:" + nm.group(g.id)
 		}
@@ -196,8 +208,11 @@ func finding(ctx *check.Context, nm *names, t *target, r result) check.Finding {
 		Evidence:    map[string]string{"path": p, "who_can_write": strings.Join(who, "; ")},
 		Fingerprint: check.HashString(strings.Join(whoKeys, ","), strings.Join(hows, ";")),
 	}
-	if everyone {
+	switch {
+	case everyone:
 		f.Severity = check.Suspicious
+	case ghost:
+		f.Severity = check.Info
 	}
 	f.Evidence["via"] = trunc(strings.Join(hows, "; "), 400)
 	var runBy []string
@@ -234,7 +249,10 @@ func finding(ctx *check.Context, nm *names, t *target, r result) check.Finding {
 	} else {
 		fmt.Fprintf(&b, "%s can change %s: %s. ", whoText, p, strings.Join(hows, "; "))
 	}
-	b.WriteString(consequence(t.srcs, p))
+	if len(ghosts) > 0 {
+		fmt.Fprintf(&b, "No account on this server has uid %s: unpacking an archive as root keeps the uid of whoever built it. Nobody can use this today, but an account created later with that uid, or any process running as it (a container, for example), could. ", strings.Join(ghosts, " or "))
+	}
+	b.WriteString(consequence(t.srcs, r.missing != ""))
 	if r.node != nil && r.node.err == nil && !r.node.isDir() {
 		mt := r.node.mtime.UTC()
 		f.Evidence["modified"] = mt.Format(time.RFC3339)
@@ -271,9 +289,12 @@ func finding(ctx *check.Context, nm *names, t *target, r result) check.Finding {
 			break
 		}
 	}
-	if everyone {
+	switch {
+	case ghost:
+		f.Benign = "Common after unpacking an archive (a Node.js or vendor tarball) as root, which keeps the uid of whoever built it. Harmless while no account or process has that uid; make the files root-owned (chown -R root:root) so an account created later cannot change them."
+	case everyone:
 		f.Benign = "Nothing legitimate needs this: usually a careless \"chmod -R 777\" by an install script, a hosting panel or an administrator. Make the file and the directories above it writable only by root (chmod o-w), then check the file's content, because anyone may already have changed it."
-	} else {
+	default:
 		f.Benign = "Deployment setups where a service account or deploy user owns the program root runs. Still, anyone who gets into that account gets root: run the service as that user (User=) or make the files root-owned and not writable by others."
 	}
 	return f
@@ -290,6 +311,9 @@ func subject(gs []grant, nm *names) string {
 	}
 	for _, g := range gs {
 		s := "user " + nm.user(g.id)
+		if g.kind == kindUser && !nm.hasAccount(g.id) {
+			s = nm.user(g.id)
+		}
 		if g.kind == kindGroup {
 			s = "group " + nm.group(g.id)
 		}
@@ -305,8 +329,9 @@ func subject(gs []grant, nm *names) string {
 	return upperFirst(s)
 }
 
-// consequence says in plain words why changing the path gives root.
-func consequence(srcs []source, p string) string {
+// consequence says in plain words why changing (or, for a missing file,
+// creating) the path gives root.
+func consequence(srcs []source, missing bool) string {
 	dir := true
 	for _, s := range srcs {
 		if !s.dir {
@@ -315,6 +340,9 @@ func consequence(srcs []source, p string) string {
 	}
 	if dir {
 		return "Root uses what is in this directory automatically" + parens(srcs) + ", so whoever can put a file there can run commands as root; this is how a foothold in a web application or service account becomes a lasting root backdoor."
+	}
+	if missing {
+		return "Root would use this file automatically if it existed" + parens(srcs) + ", so whoever can create it can run commands as root; this is how a foothold in a web application or service account becomes a lasting root backdoor."
 	}
 	return "Root uses this file automatically" + parens(srcs) + ", so whoever can change it can run commands as root; this is how a foothold in a web application or service account becomes a lasting root backdoor."
 }

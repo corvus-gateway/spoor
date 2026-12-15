@@ -302,7 +302,7 @@ sudo spoor uninstall          # 서비스, 설정, 기준값 삭제
 | [systemd-units](../../checks/systemd-units/README.md) | 시스템 전체 systemd 서비스, 타이머, drop-in | T1543.002, T1053.006 | 정보 – 의심 |
 | [user-autostart](../../checks/user-autostart/README.md) | 사용자별 systemd 유닛과 데스크톱 자동 시작 항목 | T1543.002, T1547.013 | 정보 – 의심 |
 | [webshell](../../checks/webshell/README.md) | 웹 루트의 웹셸 | T1505.003 | 확인 필요 – 의심 |
-| [writable-exec](../../checks/writable-exec/README.md) | root가 자동으로 실행하는데 일반 사용자가 바꿀 수 있는 프로그램과 스크립트 | T1574.010, T1574.005 | 확인 필요 – 의심 |
+| [writable-exec](../../checks/writable-exec/README.md) | root가 자동으로 실행하는데 일반 사용자가 바꿀 수 있는 프로그램과 스크립트 | T1574.010, T1574.005 | 정보 – 의심 |
 
 "알려진 악성"은 파일의 SHA-256이 알려진 악성코드 목록에 있을 때만 줍니다. "실행 중인
 시스템만"인 검사는 실행 중인 프로세스를 읽기 때문에 오프라인 점검에서는 건너뜁니다.

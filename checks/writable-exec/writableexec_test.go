@@ -438,3 +438,57 @@ func TestSplitShell(t *testing.T) {
 		t.Errorf("programs = %q, want %q", got, want)
 	}
 }
+
+func TestGroupOfOnlyRootIsQuiet(t *testing.T) {
+	// A group whose only member is root (or another uid 0 account) gives
+	// nobody but root anything.
+	fs := newFS(t)
+	fs.File("/etc/group", group+"ops:x:54000:root\nmixed:x:54001:root,alice\n", 0o644)
+	fs.File("/etc/crontab", "0 * * * * root /opt/ops/run.sh\n0 * * * * root /opt/mixed/run.sh\n", 0o644)
+	fs.File("/opt/ops/run.sh", "x", 0o755)
+	fs.File("/opt/mixed/run.sh", "x", 0o755)
+	chmod(t, fs, "/opt/ops", 0o775)
+	chmod(t, fs, "/opt/mixed", 0o775)
+	uid := os.Getuid()
+	got := run(t, fs, map[string]owner{"/opt/ops": {uid, 54000}, "/opt/mixed": {uid, 54001}})
+	checktest.NoneAbout(t, got, check.Info, "/opt/ops")
+	f := checktest.Want(t, got, check.Review, "/opt/mixed/run.sh")
+	if f.Evidence["who_can_write"] != "group mixed (members: alice)" {
+		t.Errorf("who = %q", f.Evidence["who_can_write"])
+	}
+}
+
+func TestOwnerWithoutAccount(t *testing.T) {
+	// An archive unpacked as root keeps the uid of whoever built it; no
+	// account has that uid, so nobody can use it today. Say so plainly
+	// and keep it below Review.
+	fs := newFS(t)
+	fs.File("/etc/systemd/system/node.service", unit+"ExecStart=/opt/node-v20/bin/node /opt/app/app.js\n", 0o644)
+	fs.File("/opt/node-v20/bin/node", "x", 0o755)
+	fs.File("/opt/app/app.js", "x", 0o644)
+	got := run(t, fs, map[string]owner{"/opt/node-v20": {4242, 4242}})
+	checktest.NoneAbout(t, got, check.Review, "/opt/node-v20")
+	f := checktest.Want(t, got, check.Info, "/opt/node-v20/bin/node")
+	if !strings.HasPrefix(f.Title, "Uid 4242 (no account) can change /opt/node-v20/bin/node") {
+		t.Errorf("title %q", f.Title)
+	}
+	if !strings.Contains(f.Reason, "No account on this server has uid 4242") {
+		t.Errorf("reason %q", f.Reason)
+	}
+	if !strings.Contains(f.Benign, "archive") {
+		t.Errorf("benign %q", f.Benign)
+	}
+}
+
+func TestMissingFileWording(t *testing.T) {
+	fs := newFS(t)
+	fs.File("/etc/systemd/system/app.service", unit+"ExecStart=/usr/bin/true\nEnvironmentFile=-/tmp/app.conf\n", 0o644)
+	fs.File("/usr/bin/true", "x", 0o755)
+	fs.Mkdir("/tmp")
+	chmod(t, fs, "/tmp", 0o777|os.ModeSticky)
+	got := run(t, fs, nil)
+	f := checktest.Want(t, got, check.Suspicious, "/tmp/app.conf")
+	if !strings.Contains(f.Reason, "if it existed") || !strings.Contains(f.Reason, "whoever can create it") {
+		t.Errorf("reason %q", f.Reason)
+	}
+}

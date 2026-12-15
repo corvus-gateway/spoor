@@ -54,8 +54,9 @@ the file:
   check (other checks flag programs run from `/tmp`); a link owned by another
   user there is.
 - **Group-writable** with a group other than root's: the group's members,
-  from `/etc/group` and the primary groups in `/etc/passwd`. A group with no
-  members is not reported, nor one whose members are all named already.
+  from `/etc/group` and the primary groups in `/etc/passwd` (uid 0 accounts
+  are not counted as members). A group with no other members is not
+  reported, nor one whose members are all named already.
 - **POSIX ACLs** (`system.posix_acl_access`): named users and groups with
   write permission (subject to the mask) count like the owner and group.
 - **A path that does not exist** in a directory others can write: anyone who
@@ -83,6 +84,7 @@ and who can change it.
 | --- | --- | --- |
 | Anyone can change (or create) a file or directory root uses automatically | Suspicious | Every account on the server, including a web shell, can become root through it. Nothing legitimate needs this. |
 | A specific non-root user or group can change it | Review | Whoever gets into that account (or group) becomes root. Often a deployment habit, still worth fixing. Service accounts that own their own directories are reported too when root runs code from there. |
+| Only a uid that no account has can change it (`uid 1001 (no account)`) | Info | Usually an archive (a Node.js or vendor tarball) unpacked as root, which keeps the uid of whoever built it. Nobody can use it today, but an account created later with that uid, or a process running as it, could. |
 
 Evidence: `path`, `who_can_write` (`everyone`, `user deploy`,
 `group web (members: alice, bob)`, `uid 1001 (no account)`), `via` (the

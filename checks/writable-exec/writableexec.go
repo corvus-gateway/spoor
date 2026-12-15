@@ -58,10 +58,6 @@ func (c Check) Run(ctx *check.Context) ([]check.Finding, error) {
 	nm := loadNames(ctx.Root)
 	w := newWalker(ctx.Root, c.owners, nm)
 
-	type hit struct {
-		t   *target
-		res result
-	}
 	byFinal := map[string]*hit{}
 	var order []string
 	var unknown []string
@@ -90,6 +86,7 @@ func (c Check) Run(ctx *check.Context) ([]check.Finding, error) {
 		byFinal[key] = &hit{t: &cp, res: res}
 		order = append(order, key)
 	}
+	order = fold(order, byFinal)
 	unknown = append(unknown, col.unread...)
 	if len(unknown) > 0 {
 		sort.Strings(unknown)
@@ -109,6 +106,69 @@ func (c Check) Run(ctx *check.Context) ([]check.Finding, error) {
 		out = append(out, finding(ctx, nm, h.t, h.res))
 	}
 	return out, nil
+}
+
+// hit is a target someone besides root can change.
+type hit struct {
+	t   *target
+	res result
+}
+
+// fold merges the findings of files in a directory root uses as a whole
+// (/etc/cron.daily, /etc/ld.so.conf.d) into the directory's finding when
+// the directory is the whole cause: one "chmod 777 /etc/cron.daily" is one
+// thing to fix, not one finding per script in it.
+func fold(order []string, hits map[string]*hit) []string {
+	var dirs []*hit
+	for _, k := range order {
+		h := hits[k]
+		if h.res.node != nil && h.res.node.isDir() {
+			for _, s := range h.t.srcs {
+				if s.dir {
+					dirs = append(dirs, h)
+					break
+				}
+			}
+		}
+	}
+	if len(dirs) == 0 {
+		return order
+	}
+	kept := order[:0]
+	for _, k := range order {
+		h := hits[k]
+		var into *hit
+		for _, d := range dirs {
+			if d != h && strings.HasPrefix(k, d.res.final+"/") && grantsWithin(h.res.grants, d.res.grants) {
+				into = d
+				break
+			}
+		}
+		if into == nil {
+			kept = append(kept, k)
+			continue
+		}
+		into.res.inside = appendUnique(into.res.inside, h.t.path)
+	}
+	return kept
+}
+
+// grantsWithin reports whether every grant in gs is also in of (same
+// beneficiary, through the same path component).
+func grantsWithin(gs, of []grant) bool {
+	for _, g := range gs {
+		found := false
+		for _, o := range of {
+			if o.kind == g.kind && o.id == g.id && o.via == g.via {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
 }
 
 // usable reduces grants to what a reader needs: groups without members
@@ -270,10 +330,22 @@ func finding(ctx *check.Context, nm *names, t *target, r result) check.Finding {
 	if r.missing != "" {
 		f.Evidence["missing"] = r.missing
 	}
+	if len(r.inside) > 0 {
+		ex := r.inside
+		more := ""
+		if len(ex) > 10 {
+			more = fmt.Sprintf(" and %d more", len(ex)-10)
+			ex = ex[:10]
+		}
+		f.Evidence["files_inside"] = strings.Join(ex, ", ") + more
+		fmt.Fprintf(&b, " Root also uses %d file(s) in it, which can be replaced the same way: %s%s.", len(r.inside), strings.Join(ex, ", "), more)
+	}
 	if r.final != "" && ctx.Pkg.Known() {
 		if pf, ok := ctx.Pkg.Lookup(r.final); ok {
 			f.Evidence["package"] = pf.Pkg
-			fmt.Fprintf(&b, " %s belongs to package %s; if the package installs it with these permissions, report it to the package's maintainers, but fix it here either way.", r.final, pf.Pkg)
+			if selfGranted(r) && !r.node.isDir() {
+				fmt.Fprintf(&b, " %s belongs to package %s; if the package installs it with these permissions, report it to the package's maintainers, but fix it here either way.", r.final, pf.Pkg)
+			}
 		}
 	}
 	f.Reason = b.String()
@@ -307,6 +379,20 @@ func finding(ctx *check.Context, nm *names, t *target, r result) check.Finding {
 		f.Benign = "Deployment setups where a service account or deploy user owns the program root runs. Still, anyone who gets into that account gets root: run the service as that user (User=) or make the files root-owned and not writable by others."
 	}
 	return f
+}
+
+// selfGranted reports whether the file's own owner or mode lets someone
+// change it (not only a directory above it).
+func selfGranted(r result) bool {
+	if r.node == nil {
+		return false
+	}
+	for _, g := range r.grants {
+		if g.via == r.final {
+			return true
+		}
+	}
+	return false
 }
 
 // subject names who can change a path for a title: "Anyone", "User

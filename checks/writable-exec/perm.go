@@ -115,8 +115,9 @@ type result struct {
 	missing string // first component that does not exist ("" if all do)
 	unknown string // first component that could not be looked at
 	unknErr error
-	final   string // canonical path of the file (links resolved)
-	node    *node  // the final file, nil when missing or unknown
+	final   string   // canonical path of the file (links resolved)
+	node    *node    // the final file, nil when missing or unknown
+	inside  []string // files in this directory whose findings were folded into its own
 }
 
 const maxLinks = 40

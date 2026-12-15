@@ -509,3 +509,41 @@ func TestVerifyShowsACL(t *testing.T) {
 		t.Errorf("severity = %v", f.Severity)
 	}
 }
+
+func TestWritableDirIsOneFinding(t *testing.T) {
+	// One "chmod 777 /etc/cron.daily" is one thing to fix: the scripts in
+	// it are named in the directory's finding, not reported one by one.
+	fs := newFS(t)
+	fs.File("/etc/cron.daily/apt", "#!/bin/sh\n", 0o755)
+	fs.File("/etc/cron.daily/logrotate", "#!/bin/sh\n", 0o755)
+	fs.File("/etc/cron.daily/own", "#!/bin/sh\n", 0o755)
+	fs.Owned("/etc/cron.daily/apt", "apt", "")
+	chmod(t, fs, "/etc/cron.daily", 0o777)
+	// a script that is also writable on its own keeps its own finding
+	got := run(t, fs, map[string]owner{"/etc/cron.daily/own": {deployUID, deployUID}})
+	f := checktest.Want(t, got, check.Suspicious, "/etc/cron.daily|")
+	if f.Evidence["files_inside"] != "/etc/cron.daily/apt, /etc/cron.daily/logrotate" || !strings.Contains(f.Reason, "Root also uses 2 file(s) in it") {
+		t.Errorf("evidence %v reason %q", f.Evidence, f.Reason)
+	}
+	checktest.NoneAbout(t, got, check.Info, "/etc/cron.daily/apt")
+	checktest.NoneAbout(t, got, check.Info, "/etc/cron.daily/logrotate")
+	checktest.Want(t, got, check.Suspicious, "/etc/cron.daily/own")
+	if len(got) != 2 {
+		t.Errorf("want 2 findings:\n%s", checktest.Dump(got))
+	}
+}
+
+func TestPackageSentenceOnlyForTheFilesOwnMode(t *testing.T) {
+	// When a directory above a package file is what is writable, the
+	// package did nothing wrong: do not suggest reporting it.
+	fs := newFS(t)
+	fs.File("/etc/cron.d/job", "* * * * * root /opt/tool/job\n", 0o644)
+	fs.File("/opt/tool/job", "x", 0o755)
+	fs.Owned("/opt/tool/job", "tool", "")
+	chmod(t, fs, "/opt/tool", 0o777)
+	got := run(t, fs, nil)
+	f := checktest.Want(t, got, check.Suspicious, "/opt/tool/job")
+	if f.Evidence["package"] != "tool" || strings.Contains(f.Reason, "maintainers") {
+		t.Errorf("evidence %v reason %q", f.Evidence, f.Reason)
+	}
+}

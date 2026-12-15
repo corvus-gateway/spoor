@@ -78,7 +78,11 @@ paths"); the check never treats them as safe.
 ## What it reports
 
 One finding per changeable file (by its resolved path), keyed by the path
-and who can change it.
+and who can change it. When a directory root uses as a whole
+(`/etc/cron.daily`, `/etc/ld.so.conf.d`, a library directory) is itself the
+cause, the files in it that can be changed only through it are named in the
+directory's finding (`files_inside`) instead of being reported one by one:
+one `chmod 777` is one thing to fix.
 
 | Finding | Severity | Why |
 | --- | --- | --- |
@@ -94,9 +98,10 @@ component that grants it, with its owner and mode), `run_by` (every source:
 were followed), `modified` (the file's mtime), `modified_after` (when the
 file changed after the unit or crontab that runs it was written; the reason
 says so, because editing a writable file is exactly what an intruder does),
-`missing` (for files that do not exist yet) and `package` (when the file
-belongs to a package: if the package itself installs it that way, report it
-to the maintainers, but fix it either way).
+`missing` (for files that do not exist yet), `files_inside` (see above) and
+`package` (when the file belongs to a package; when the file's own owner or
+mode is the problem the reason adds: if the package itself installs it that
+way, report it to the maintainers, but fix it either way).
 
 The fingerprint is who can change the file and through which component, so
 an accepted finding is reported again when that changes.

@@ -25,4 +25,5 @@ import (
 	_ "github.com/corvus-gateway/spoor/checks/systemd-units"
 	_ "github.com/corvus-gateway/spoor/checks/user-autostart"
 	_ "github.com/corvus-gateway/spoor/checks/webshell"
+	_ "github.com/corvus-gateway/spoor/checks/writable-exec"
 )

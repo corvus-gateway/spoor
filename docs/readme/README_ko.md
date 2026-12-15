@@ -90,7 +90,7 @@ spoor는 서버를 직접 운영하지만 보안 전문가는 아닌 분들을 �
 ## 주요 기능
 
 **첫 점검**
-- 침입자가 머무르는 데 쓰는 곳을 살피는 22가지 검사, [MITRE ATT&CK](https://attack.mitre.org/matrices/enterprise/linux/) 기법에 대응([목록](#검사-목록))
+- 침입자가 머무르는 데 쓰는 곳을 살피는 23가지 검사, [MITRE ATT&CK](https://attack.mitre.org/matrices/enterprise/linux/) 기법에 대응([목록](#검사-목록))
 - 첫 실행부터 동작: 미리 찍어 둔 스냅숏이 아니라 패키지 DB(dpkg 또는 rpm)와 시스템 파일을 비교합니다
 - 네 가지 등급(알려진 악성, 의심, 확인 필요, 정보). 항목마다 흔적일 수 있는 **이유**, 직접 **확인하는 명령**, **정상인 경우**를 알려 줍니다
 - 스크립트용 종료 코드: `0` 찾은 것 없음, `1` 확인 필요, `2` 의심 또는 알려진 악성, `3` 오류
@@ -302,6 +302,7 @@ sudo spoor uninstall          # 서비스, 설정, 기준값 삭제
 | [systemd-units](../../checks/systemd-units/README.md) | 시스템 전체 systemd 서비스, 타이머, drop-in | T1543.002, T1053.006 | 정보 – 의심 |
 | [user-autostart](../../checks/user-autostart/README.md) | 사용자별 systemd 유닛과 데스크톱 자동 시작 항목 | T1543.002, T1547.013 | 정보 – 의심 |
 | [webshell](../../checks/webshell/README.md) | 웹 루트의 웹셸 | T1505.003 | 확인 필요 – 의심 |
+| [writable-exec](../../checks/writable-exec/README.md) | root가 자동으로 실행하는데 일반 사용자가 바꿀 수 있는 프로그램과 스크립트 | T1574.010, T1574.005 | 확인 필요 – 의심 |
 
 "알려진 악성"은 파일의 SHA-256이 알려진 악성코드 목록에 있을 때만 줍니다. "실행 중인
 시스템만"인 검사는 실행 중인 프로세스를 읽기 때문에 오프라인 점검에서는 건너뜁니다.
@@ -316,7 +317,7 @@ sudo spoor scan --sarif > spoor.sarif     # SARIF 2.1.0, 코드 스캐닝 대시
 종료 코드는 텍스트 출력과 같습니다. 필드 설명: [docs/output.md](../output.md)(영어).
 
 커널이 장악되었을 수 있다면 그 디스크(또는 스냅숏)를 다른 리눅스 컴퓨터에 읽기 전용으로
-마운트하고 거기서 점검하세요. 실행 중인 시스템이 필요한 검사는 건너뛰고 22개 중 17개가
+마운트하고 거기서 점검하세요. 실행 중인 시스템이 필요한 검사는 건너뛰고 23개 중 18개가
 실행됩니다.
 
 ```sh

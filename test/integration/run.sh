@@ -248,6 +248,8 @@ ld-preload|suspicious|libsysdbg.so|ld.so.preload unowned library
 pam|suspicious|/etc/pam.d/sshd|auth sufficient pam_permit.so in sshd
 pam|suspicious|pam_sysauth.so|unowned PAM module
 sudoers|suspicious|/etc/sudoers.d/90-svc|NOPASSWD ALL for a nologin account
+writable-exec|suspicious|/opt/backup/backup.sh|root cron job running a world-writable script
+writable-exec|suspicious|/var/tmp/springboot/vhost/scripts/x.sh|root service script in a chmod -R 777 directory
 suid|suspicious|/var/tmp/.bash|SUID copy of bash
 pkg-tampered|suspicious|@tampered|modified package binary
 pkg-unowned|review|/usr/bin/kworkerd|unowned ELF in /usr/bin

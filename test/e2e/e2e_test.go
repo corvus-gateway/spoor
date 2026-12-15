@@ -418,6 +418,12 @@ func TestPlantedTraces(t *testing.T) {
 	r.file("/etc/pam.d/sshd", "auth sufficient pam_permit.so\n"+r.read("/etc/pam.d/sshd"), 0o644, "")
 	r.file("/usr/lib/aarch64-linux-gnu/security/pam_sysauth.so", elf("pam_sysauth.so"), 0o644, "")
 	r.file("/etc/sudoers.d/90-svc", "www-data ALL=(ALL) NOPASSWD: ALL\n", 0o440, "")
+	// a root cron job running a script anyone can change
+	r.file("/etc/cron.d/app-sync", "*/15 * * * * root /opt/appsync/sync.sh\n", 0o644, "")
+	r.file("/opt/appsync/sync.sh", "#!/bin/sh\n", 0o755, "")
+	if err := os.Chmod(r.host("/opt/appsync"), 0o777); err != nil {
+		t.Fatal(err)
+	}
 	// programs
 	r.file("/var/tmp/.bash", r.read("/usr/bin/bash"), 0o755|os.ModeSetuid, "")
 	r.file("/usr/bin/ls", elf("ls")+"spoor-integration-test", 0o755, "")
@@ -447,6 +453,7 @@ func TestPlantedTraces(t *testing.T) {
 		{"pam", check.Suspicious, "/etc/pam.d/sshd", "pam_permit sufficient in sshd"},
 		{"pam", check.Suspicious, "pam_sysauth.so", "unowned PAM module"},
 		{"sudoers", check.Suspicious, "/etc/sudoers.d/90-svc", "NOPASSWD ALL for www-data"},
+		{"writable-exec", check.Suspicious, "/opt/appsync/sync.sh", "root cron job running a world-writable script"},
 		{"suid", check.Suspicious, "/var/tmp/.bash", "SUID copy of bash"},
 		{"pkg-tampered", check.Suspicious, "/usr/bin/ls", "modified package binary"},
 		{"pkg-unowned", check.Review, "/usr/bin/kworkerd", "unowned ELF in /usr/bin"},

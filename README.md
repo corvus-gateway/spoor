@@ -92,7 +92,7 @@ positive report makes spoor better.
 ## Features
 
 **First scan**
-- 22 checks of the places intruders use to stay in, mapped to [MITRE ATT&CK](https://attack.mitre.org/matrices/enterprise/linux/) ([list](#checks))
+- 23 checks of the places intruders use to stay in, mapped to [MITRE ATT&CK](https://attack.mitre.org/matrices/enterprise/linux/) ([list](#checks))
 - Works on the first run: system files are compared with the package database (dpkg or rpm), not with a snapshot you had to take earlier
 - Four grades (Known malicious, Suspicious, Needs review, Info); each finding says **why** it may be a trace, **a command to check** it yourself and **when it is normal**
 - Exit codes for scripts: `0` nothing found, `1` needs review, `2` suspicious or known malicious, `3` error
@@ -308,6 +308,7 @@ false positives and how to verify by hand ([overview](docs/checks.md)).
 | [systemd-units](checks/systemd-units/README.md) | System-wide systemd services, timers and drop-ins | T1543.002, T1053.006 | Info – Suspicious |
 | [user-autostart](checks/user-autostart/README.md) | Per-user systemd units and desktop autostart entries | T1543.002, T1547.013 | Info – Suspicious |
 | [webshell](checks/webshell/README.md) | Web shells in web roots | T1505.003 | Review – Suspicious |
+| [writable-exec](checks/writable-exec/README.md) | Programs and scripts root runs automatically that a non-root user can change | T1574.010, T1574.005 | Review – Suspicious |
 
 "Malicious" is given only when a file's SHA-256 is on a known-malware list. "Live only" checks
 read running processes and are skipped in offline scans.
@@ -322,7 +323,7 @@ sudo spoor scan --sarif > spoor.sarif     # SARIF 2.1.0, for code scanning dashb
 The exit code is the same as for text output. Fields: [docs/output.md](docs/output.md).
 
 If the kernel may be compromised, mount the disk (or a snapshot) read-only on another Linux
-machine and scan it there. Live-only checks are skipped; 17 of 22 run.
+machine and scan it there. Live-only checks are skipped; 18 of 23 run.
 
 ```sh
 sudo mount -o ro /dev/sdb1 /mnt/suspect

@@ -341,6 +341,77 @@ cat >/var/tmp/.cache/config.json <<EOF || oops "miner settings"
 EOF
 step "regular file among the device nodes in /dev"
 printf 'spoor-integration-test\n' >/dev/.udevdb-x || oops "/dev/.udevdb-x"
+# --- login records (a guessed password, and a log cleaner) ---------------------------
+# What a server with password logins shows after a guess succeeded: sixty refused
+# passwords from one address (203.0.113.50, TEST-NET-3) for the usual names, then one
+# accepted for root. Written in the form the distribution's logger uses: auth.log with
+# RFC 3339 stamps on Debian and Ubuntu, secure with traditional stamps on the RHEL
+# family. Nobody logs in: these are lines in a file.
+step "auth log: 60 failed passwords from 203.0.113.50, then an accepted one for root"
+if [ -f /etc/debian_version ]; then
+	authlog=/var/log/auth.log
+	stampfmt='+%Y-%m-%dT%H:%M:%S.000000+00:00'
+else
+	authlog=/var/log/secure
+	stampfmt='+%b %e %H:%M:%S'
+fi
+sshtag=sshd
+if [ -x /usr/libexec/openssh/sshd-session ] || [ -x /usr/lib/openssh/sshd-session ]; then
+	sshtag=sshd-session # OpenSSH 9.8 and later
+fi
+t0=$(($(date +%s) - 7200))
+i=0
+{
+	while [ $i -lt 60 ]; do
+		ts=$(TZ=UTC date -d "@$((t0 + i * 20))" "$stampfmt")
+		case $((i % 6)) in
+		0 | 1 | 2) echo "$ts spoor-it ${sshtag}[$((3000 + i))]: Failed password for root from 203.0.113.50 port $((40000 + i)) ssh2" ;;
+		*)
+			u=$(echo "admin oracle test" | cut -d' ' -f$((i % 6 - 2)))
+			echo "$ts spoor-it ${sshtag}[$((3000 + i))]: Invalid user $u from 203.0.113.50 port $((40000 + i))"
+			echo "$ts spoor-it ${sshtag}[$((3000 + i))]: Failed password for invalid user $u from 203.0.113.50 port $((40000 + i)) ssh2"
+			;;
+		esac
+		i=$((i + 1))
+	done
+	ts=$(TZ=UTC date -d "@$((t0 + 1300))" "$stampfmt")
+	echo "$ts spoor-it ${sshtag}[3100]: Accepted password for root from 203.0.113.50 port 40100 ssh2"
+	echo "$ts spoor-it ${sshtag}[3100]: pam_unix(sshd:session): session opened for user root(uid=0) by (uid=0)"
+} >>"$authlog" || oops "auth log lines"
+
+# What the classic log cleaners leave in /var/log/wtmp: the records of the intruder's
+# session overwritten with zeros, between real records. The record layout is glibc's:
+# 384 bytes on x86_64, 400 bytes (64-bit time) on aarch64.
+step "wtmp: three records blanked out between real ones"
+case $(uname -m) in
+x86_64 | i?86) wide=0 ;;
+*) wide=1 ;;
+esac
+# shellcheck disable=SC2059 # the format is the octal escape of one byte
+byte() { printf "\\$(printf '%03o' "$1")"; }
+le32() { byte $(($1 & 255)) && byte $(($1 >> 8 & 255)) && byte $(($1 >> 16 & 255)) && byte $(($1 >> 24 & 255)); }
+zeros() { head -c "$1" /dev/zero; }
+field() { printf '%s' "$1" && zeros $(($2 - ${#1})); } # field <text> <width>
+utrec() { # utrec <type> <pid> <line> <user> <host> <epoch> <a> <b> <c> <d>  (IPv4 address or 0 0 0 0)
+	le32 "$1" && le32 "$2" && field "$3" 32 && field "" 4 && field "$4" 32 && field "$5" 256 && zeros 4
+	if [ "$wide" = 1 ]; then
+		zeros 8 && le32 "$6" && zeros 12
+	else
+		zeros 4 && le32 "$6" && zeros 4
+	fi
+	byte "$7" && byte "$8" && byte "$9" && byte "${10}" && zeros 12 && zeros 20
+	[ "$wide" = 1 ] && zeros 4
+	return 0
+}
+now=$(date +%s)
+{
+	utrec 2 0 "~" reboot 6.1.0 $((now - 86400)) 0 0 0 0
+	utrec 7 2101 pts/0 guestx 10.0.0.5 $((now - 80000)) 10 0 0 5
+	zeros $((3 * (384 + 16 * wide)))
+	utrec 8 2101 pts/0 "" "" $((now - 70000)) 0 0 0 0
+	utrec 7 2207 pts/0 guestx 10.0.0.5 $((now - 60000)) 10 0 0 5
+} >>/var/log/wtmp || oops "wtmp records"
+
 # --- locked files and a hidden chattr (Kinsing, TeamTNT, 8220, Outlaw) ----------------
 # Droppers run "chattr +i" on their cron files, keys and programs so that cleanup
 # fails, and keep a copy of chattr under another name. The flag is set ONLY on files

@@ -14,6 +14,7 @@ import (
 	_ "github.com/corvus-gateway/spoor/checks/known-malware"
 	_ "github.com/corvus-gateway/spoor/checks/ld-preload"
 	_ "github.com/corvus-gateway/spoor/checks/listening-ports"
+	_ "github.com/corvus-gateway/spoor/checks/login-records"
 	_ "github.com/corvus-gateway/spoor/checks/outbound-conn"
 	_ "github.com/corvus-gateway/spoor/checks/pam"
 	_ "github.com/corvus-gateway/spoor/checks/pkg-tampered"

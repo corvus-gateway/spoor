@@ -247,6 +247,8 @@ cron|suspicious|/etc/cron.d/sysupdate|cron.d job curl | sh
 cron|suspicious|@usercron|user crontab @reboot /dev/shm program
 redis-abuse|suspicious|@rediscron|Redis database dump saved as the crontab of root
 redis-abuse|suspicious|/etc/redis/redis.conf|redis.conf saving the database as authorized_keys
+login-records|suspicious|guessed:203.0.113.50|60 failed passwords from 203.0.113.50, then an accepted password for root
+login-records|suspicious|tamper:zeroed:/var/log/wtmp|wtmp with three records blanked out between real ones
 systemd-units|suspicious|dbus-helper.service|enabled unit running /tmp program
 user-autostart|suspicious|/home/guestx/.config/systemd/user|user unit with reverse shell
 shell-init|suspicious|/root/.bashrc|.bashrc reverse shell

@@ -8,7 +8,8 @@
 # The forms follow PANIX (https://github.com/Aegrah/PANIX), the persistence toolkit
 # used to test Linux detections. Payloads point at 192.0.2.10 (TEST-NET-1, never
 # routed) and are never executed by the test; the processes started here are copies
-# of sleep and socat listeners on ports 4444 and 4445.
+# of sleep, socat listeners on ports 4444 and 4445, and a python3 (or socat) copy that
+# holds a packet socket whose filter accepts nothing.
 #
 # Prints "MARK <name> <value>" lines for traces whose path depends on the
 # distribution; run.sh uses them as markers. "SKIP <name> <reason>" says a trace
@@ -267,6 +268,48 @@ if command -v socat >/dev/null 2>&1; then
 	setsid /etc/kinsing TCP-LISTEN:4445,reuseaddr,fork SYSTEM:true </dev/null >/dev/null 2>&1 &
 else
 	oops "socat not installed"
+fi
+
+# --- passive backdoor (BPFDoor: a packet socket with a filter, no listening port) ----
+# BPFDoor copies itself to /dev/shm/kdmtmpflush, starts the copy under the name of a
+# system daemon and deletes the file. The stand-in is a copy of python3 that opens a
+# packet socket for all traffic with a classic BPF filter that accepts nothing, and
+# sleeps; where that does not start, a copy of socat holding the same kind of socket.
+step "packet socket holder from /dev/shm named like a daemon, file deleted (BPFDoor)"
+SNIFF=/dev/shm/kdmtmpflush
+sniffing() { # wait up to 5 s for a packet socket for all traffic
+	n=0
+	while [ $n -lt 10 ]; do
+		grep -q ' 0003 ' /proc/net/packet 2>/dev/null && return 0
+		sleep 0.5
+		n=$((n + 1))
+	done
+	return 1
+}
+planted_sniffer=0
+if command -v python3 >/dev/null 2>&1 && command -v bash >/dev/null 2>&1; then
+	{
+		echo 'import ctypes, socket, struct, time'
+		echo 's = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(3))'
+		echo 'insn = ctypes.create_string_buffer(struct.pack("HBBI", 6, 0, 0, 0))'
+		echo 's.setsockopt(socket.SOL_SOCKET, 26, struct.pack("HL", 1, ctypes.addressof(insn)))'
+		echo 'time.sleep(3600)'
+	} >/dev/shm/.kdm
+	cp -L "$(command -v python3)" $SNIFF && chmod 755 $SNIFF
+	setsid bash -c 'exec -a "/sbin/udevd -d" /dev/shm/kdmtmpflush' </dev/shm/.kdm >/dev/null 2>&1 &
+	sniffing && planted_sniffer=1
+fi
+if [ $planted_sniffer = 0 ] && command -v socat >/dev/null 2>&1 && command -v bash >/dev/null 2>&1; then
+	nic=$(find /sys/class/net -mindepth 1 -maxdepth 1 ! -name lo | head -n 1)
+	cp -L "$(command -v socat)" $SNIFF && chmod 755 $SNIFF
+	setsid bash -c 'exec -a "/sbin/udevd -d" /dev/shm/kdmtmpflush -u "INTERFACE:$1" OPEN:/dev/null' sh "$(basename "${nic:-eth0}")" </dev/null >/dev/null 2>&1 &
+	sniffing && planted_sniffer=1
+fi
+rm -f $SNIFF /dev/shm/.kdm
+if [ $planted_sniffer = 1 ]; then
+	echo "MARK sniffer $SNIFF"
+else
+	echo "SKIP sniffer no packet socket could be opened here (no CAP_NET_RAW, or neither python3 nor socat)"
 fi
 
 # --- Docker (exposed API, then a container that mounts the host: TeamTNT, Kinsing) ------

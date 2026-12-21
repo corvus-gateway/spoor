@@ -413,3 +413,52 @@ func TestRelatedInJSONAndSARIF(t *testing.T) {
 		t.Error("SARIF relatedLocations are not used: a related finding is not a location of this one")
 	}
 }
+
+// The sentence that points at the "also:" lines is printed only when the
+// list above has such a line.
+func TestObjectsHintNeedsAlsoLine(t *testing.T) {
+	hint := `point at each other in their "also:" line`
+	if out := render(t, relatedSample(), TextOptions{Lang: i18n.EN}); !strings.Contains(out, hint) {
+		t.Errorf("full report lacks the hint:\n%s", out)
+	}
+	out := render(t, relatedSample(), TextOptions{Lang: i18n.EN, MinGrade: check.Malicious})
+	if strings.Contains(out, "also:") {
+		t.Fatalf("an also line although every related finding is hidden:\n%s", out)
+	}
+	if strings.Contains(out, hint) || !strings.Contains(out, "concern 5 separate objects.") {
+		t.Errorf("--min-grade malicious: the hint names lines that are not there:\n%s", out)
+	}
+}
+
+// Notes that say a check gave up or left something out are limits whatever
+// words they use; notes about what was done are not.
+func TestLimitNoteWording(t *testing.T) {
+	limits := []string{
+		"docker-abuse: more than 200 container findings; the least serious were left out",
+		"hidden-proc: PID probe stopped at 1000 of 4194304 (time limit)",
+		"kernel-modules: more than 20000 entries under /lib/modules; the rest were not examined",
+		"known-malware: no malware hashes loaded",
+		"redis-abuse: more than 100 findings; the rest were left out",
+		"temp-files: 2 directories in /tmp have more than 5000 entries; in each, the first 5000 were checked and, of the rest, only directories and files with a hidden or disguised name",
+		"writable-exec: more than 300 findings; the rest were left out",
+	}
+	done := []string{
+		"file-attrs: read the flags of 5120 files and directories",
+		"hidden-proc: probed PIDs 1-4194304 (kill) in 1.2s",
+		"pkg-tampered: compared 4716 program and library files with the dpkg database",
+		"webshell: examined 18043 script files in /var/www",
+	}
+	var checks []scan.CheckRun
+	for _, n := range append(append([]string{}, limits...), done...) {
+		checks = append(checks, scan.CheckRun{ID: strings.SplitN(n, ":", 2)[0], Notes: []string{n}})
+	}
+	got := limitNotes(checks)
+	if len(got) != len(limits) {
+		t.Fatalf("limit notes = %d, want %d:\n%s", len(got), len(limits), strings.Join(got, "\n"))
+	}
+	for i, n := range limits {
+		if got[i] != n {
+			t.Errorf("limit note %d = %q, want %q", i, got[i], n)
+		}
+	}
+}

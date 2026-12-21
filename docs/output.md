@@ -71,7 +71,7 @@ From top to bottom:
   steps (`spoor accept`, `--all`, `sudo`, `--root`). When findings are related, a line under
   the counts says how many separate objects the findings above Info are about (`The 10
   findings above Info concern 5 separate objects`); the counts themselves are always the
-  number of findings. It is the last thing printed, so it is
+  number of findings. Findings linked directly or through other findings count as one object. It is the last thing printed, so it is
   on screen when the scan ends. After an offline scan (`--root`) the next steps repeat the
   same `--root`, and `spoor accept` is not offered, since offline scans are not saved.
 
@@ -179,7 +179,16 @@ fields the checks fill on purpose (never from titles):
 - the same systemd unit name in the evidence value `unit`.
 
 Findings of the same check are not linked to each other (three rules in one sudoers file are
-three things to look at). The relation is symmetric. It is information for the reader only:
+three things to look at). Two processes are two objects even when they run the same program:
+findings that each name their processes (`pid`, `pids`) and have none in common are not
+linked through a path, so a web application and another script are not "the same object"
+because both run `/usr/bin/python3`. A finding about the program file itself (it lies in
+`/dev/shm`, others can change it) names no process and is linked to both.
+
+The relation is symmetric, with one exception: a finding names at most 64 others (the worst
+first), so that a file with thousands of findings (a crontab with 5000 hostile lines) cannot
+blow up the report. Past that limit a link may be listed on one side only. It is information
+for the reader only:
 `id`, `key`, `severity`, `fingerprint`, the order of `findings`, `counts` and the exit code do
 not depend on it, and grades are never raised or lowered because findings are related.
 Accepted findings are hidden, so they have no `related` field and nothing points at them.

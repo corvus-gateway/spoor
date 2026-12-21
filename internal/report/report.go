@@ -95,6 +95,7 @@ type printer struct {
 	dbl, sg string // rule characters
 	dash    string // " — " in the header
 	dot     string // " · " in the header
+	also    bool   // an "also:" line was printed
 }
 
 func (p *printer) c(code, s string) string {
@@ -401,6 +402,7 @@ func Text(w io.Writer, r *scan.Result, o TextOptions) error {
 			}
 		}
 		if len(also) > 0 {
+			p.also = true
 			segs := make([]seg, 0, len(also)+1)
 			for j, a := range also {
 				if j < len(also)-1 || hidden > 0 {
@@ -517,8 +519,9 @@ func Text(w io.Writer, r *scan.Result, o TextOptions) error {
 var limitWords = []string{
 	"could not", "cannot", "can not", "not readable", "unreadable", "permission denied",
 	"not checked", "not looked at", "not hashed", "not entered", "not verified", "not compared",
-	"not graded", "not reported", "only the first", "are reported", "stopped after", "skipped",
-	"unavailable", "timed out", "no package database", "run as root", "without root",
+	"not graded", "not reported", "not examined", "only the first", "are reported", "stopped after",
+	"stopped at", "skipped", "left out", "of the rest", "unavailable", "timed out", "time limit",
+	"no package database", "no malware hashes", "run as root", "without root",
 }
 
 // limitNotes returns the notes of checks that say the scan was partial, one
@@ -619,7 +622,8 @@ func (p *printer) summary(r *scan.Result, failed, partial int) {
 		if objects == 1 {
 			text = L("objects 1", len(graded))
 		}
-		if !p.o.Summary {
+		// point at the "also:" lines only when the list above has one
+		if p.also {
 			text += " " + L("objects also", L("also"))
 		}
 		p.wrap("   ", 3, 3, seg{text: text, code: dim})

@@ -104,7 +104,7 @@ func (r *run) live(procs []server) {
 
 // facts is the evidence common to findings about a process.
 func (r *run) facts(s server) map[string]string {
-	ev := map[string]string{"pid": itoa(s.p.PID), "program": s.name, "user": r.userName(uint32(s.p.UID))}
+	ev := map[string]string{"pid": itoa(s.p.PID), "program": s.name, "user": r.userName(s.p.UID)}
 	if s.foreign {
 		ev["container"] = "yes (paths are inside the container; users are the container's)"
 		ev["user"] = "uid " + itoa(s.p.UID)

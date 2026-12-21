@@ -81,7 +81,7 @@ type run struct {
 	seen     map[string]bool // finding keys
 	files    map[string]bool // canonical paths already sniffed
 	denied   []string        // paths that could not be read (permission)
-	users    map[uint32]string
+	users    map[int]string
 	confs    []*conf
 	confSeen map[string]bool
 }
@@ -89,11 +89,11 @@ type run struct {
 // Run looks for dump files where they do not belong, hostile settings in
 // configuration files, and odd running servers.
 func (Check) Run(ctx *check.Context) ([]check.Finding, error) {
-	r := &run{ctx: ctx, seen: map[string]bool{}, files: map[string]bool{}, users: map[uint32]string{}, confSeen: map[string]bool{}}
+	r := &run{ctx: ctx, seen: map[string]bool{}, files: map[string]bool{}, users: map[int]string{}, confSeen: map[string]bool{}}
 	if us, err := ctx.Root.Users(); err == nil {
 		for _, u := range us {
-			if _, dup := r.users[uint32(u.UID)]; !dup {
-				r.users[uint32(u.UID)] = u.Name
+			if _, dup := r.users[u.UID]; !dup {
+				r.users[u.UID] = u.Name
 			}
 		}
 	}
@@ -217,14 +217,14 @@ func (r *run) owner(st fs.FileInfo) string {
 	if !ok {
 		return ""
 	}
-	return r.userName(s.Uid)
+	return r.userName(int(s.Uid))
 }
 
-func (r *run) userName(uid uint32) string {
+func (r *run) userName(uid int) string {
 	if n, ok := r.users[uid]; ok {
 		return n
 	}
-	return "uid " + itoa(int(uid))
+	return "uid " + itoa(uid)
 }
 
 func uidOf(st fs.FileInfo) (uint32, bool) {

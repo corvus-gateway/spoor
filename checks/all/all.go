@@ -17,6 +17,7 @@ import (
 	_ "github.com/corvus-gateway/spoor/checks/listening-ports"
 	_ "github.com/corvus-gateway/spoor/checks/login-records"
 	_ "github.com/corvus-gateway/spoor/checks/outbound-conn"
+	_ "github.com/corvus-gateway/spoor/checks/packet-sniffers"
 	_ "github.com/corvus-gateway/spoor/checks/pam"
 	_ "github.com/corvus-gateway/spoor/checks/pkg-tampered"
 	_ "github.com/corvus-gateway/spoor/checks/pkg-unowned"

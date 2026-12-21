@@ -278,6 +278,7 @@ event-hooks|suspicious|/etc/update-motd.d/137-python-upgrades|login message scri
 event-hooks|suspicious|/etc/NetworkManager/dispatcher.d/90-ifup.bak|network event script named like a backup file that adds a login key
 listening-ports|suspicious|socat|socat bind shell on port 4444
 listening-ports|suspicious|/etc/kinsing|renamed listener in /etc on port 4445
+packet-sniffers|suspicious|@sniffer|packet socket held by a deleted /dev/shm program named like a daemon (BPFDoor)
 temp-files|suspicious|/dev/shm/.x/kswapd0|stopped program in a hidden /dev/shm directory
 temp-files|suspicious|/dev/shm/.x/go|dropper stage without a #! line in /dev/shm
 temp-files|suspicious|/var/tmp/.cache/config.json|XMRig-style settings file in /var/tmp

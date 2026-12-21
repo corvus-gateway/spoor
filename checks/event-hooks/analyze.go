@@ -262,7 +262,12 @@ func (a *analyzer) shell(text string, depth int) verdict {
 				}
 			}
 		}
-		shown := heur.Truncate(strings.Join(c.argv, " "), 120)
+		// Shown without the "then" or "do" the command follows.
+		words := c.argv
+		for len(words) > 1 && controlWords[words[0]] {
+			words = words[1:]
+		}
+		shown := heur.Truncate(strings.Join(words, " "), 120)
 		// Where the program lives, and whether it was just downloaded.
 		var cands []string
 		inlineOK := false
@@ -292,8 +297,15 @@ func (a *analyzer) shell(text string, depth int) verdict {
 				}
 				// "sh -c 'echo hi'" is as harmless as its code.
 				inlineOK = iv.bad == "" && iv.active == "" && !iv.incomplete && a.programOK(inner[0])
-			} else if ok && code != "" && v.active == "" {
-				v.active = shown
+			} else if ok && code != "" {
+				// Program text given on the command line (python -c,
+				// perl -e): nobody can vouch for it.
+				if v.active == "" {
+					v.active = shown
+				}
+				if v.foreign == "" {
+					v.foreign = shown
+				}
 			}
 			downloads = append(downloads, downloadTargets(inner)...)
 		}
@@ -681,11 +693,23 @@ func (a *analyzer) harmless(c simple, argv, assigns []string, funcs map[string]b
 	if base == "modprobe" && !a.moduleRule {
 		return false
 	}
+	if helperProgram(prog) && len(argv) == 1 && !c.piped && !systemdunits.IsInterpreter(base) && a.isPackaged(path.Clean(prog)) {
+		// A package's own helper, unchanged, started without arguments
+		// and without input: /usr/lib/rsyslog/rsyslog-rotate in a
+		// hand-written log rotation rule.
+		return true
+	}
 	rule, ok := harmlessProgs[base]
 	if !ok || !a.programOK(prog) {
 		return false
 	}
 	return rule == nil || rule(a, argv[1:])
+}
+
+// helperProgram reports whether p is a full path below the directories
+// packages keep their helper programs in.
+func helperProgram(p string) bool {
+	return under(p, "/usr/lib/", "/usr/libexec/", "/usr/share/")
 }
 
 // printers only write their arguments out.

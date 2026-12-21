@@ -14,7 +14,13 @@ import (
 // parsers slow, deep or confused must be handled in bounded time and
 // without a panic.
 func TestHostileText(t *testing.T) {
-	n := systemdunits.MaxScanText
+	// The full size shows quadratic behaviour as tens of seconds. Under
+	// the race detector everything is slower, so less text is used and
+	// only "does not hang or crash" is asked.
+	n, limit := systemdunits.MaxScanText, 5*time.Second
+	if raceDetector {
+		n, limit = n/8, 60*time.Second
+	}
 	texts := map[string]string{
 		"open parens":      strings.Repeat("((", n/2),
 		"arith opens":      strings.Repeat("$((", n/3),
@@ -54,7 +60,7 @@ func TestHostileText(t *testing.T) {
 			parseLogrotate([]byte(text))
 			parseXinetd([]byte(text))
 			parseInetd([]byte(text))
-			if d := time.Since(start); d > 5*time.Second {
+			if d := time.Since(start); d > limit {
 				t.Errorf("took %v", d)
 			}
 		})
@@ -68,8 +74,12 @@ func TestRandomText(t *testing.T) {
 	fs := checktest.NewFS(t)
 	stdPrograms(fs)
 	a := newAnalyzer(fs.Context())
-	deadline := time.Now().Add(20 * time.Second)
-	for i := 0; i < 20000; i++ {
+	rounds, limit := 20000, 20*time.Second
+	if raceDetector {
+		rounds, limit = 3000, 2*time.Minute
+	}
+	deadline := time.Now().Add(limit)
+	for i := 0; i < rounds; i++ {
 		var b strings.Builder
 		for k, n := 0, rng.Intn(60); k < n; k++ {
 			b.WriteString(pieces[rng.Intn(len(pieces))])
@@ -81,7 +91,39 @@ func TestRandomText(t *testing.T) {
 		parseXinetd([]byte(text))
 		parseInetd([]byte(text))
 		if time.Now().After(deadline) {
-			t.Fatalf("too slow: %d texts in 20s; last %q", i, text)
+			t.Fatalf("too slow: %d texts in %v; last %q", i, limit, text)
 		}
+	}
+}
+
+// A file name with a line break must not put a line into the report
+// through the command to check it.
+func TestControlCharactersInName(t *testing.T) {
+	fs := checktest.NewFS(t)
+	stdPrograms(fs)
+	name := "/etc/NetworkManager/dispatcher.d/zz\x1b[2Jx\nINFO fake\r\u202eevil"
+	fs.File(name, "#!/bin/sh\n/opt/x/agent \x1b[1;31mALERT\r\n", 0o755)
+	// a second one that is too large to read
+	fs.File("/etc/NetworkManager/dispatcher.d/big\nname", strings.Repeat("#", int(maxFile)+1), 0o755)
+	got := checktest.Run(t, Check{}, fs.Context())
+	if len(got) != 2 {
+		t.Fatalf("want two findings, got:\n%s", checktest.Dump(got))
+	}
+	for _, f := range got {
+		if strings.ContainsAny(f.Title+f.Reason+f.Verify, "\x1b\n\r\u202e") {
+			t.Errorf("control character in %q / %q", f.Title, f.Verify)
+		}
+	}
+	f := got[0]
+	if !strings.Contains(f.Title, "zz") {
+		f = got[1]
+	}
+	for _, s := range []string{f.Title, f.Reason, f.Verify, f.Benign, f.Evidence["command"]} {
+		if strings.ContainsAny(s, "\x1b\n\r\u202e") {
+			t.Errorf("control character in %q", s)
+		}
+	}
+	if f.Verify != "sudo ls -lab /etc/NetworkManager/dispatcher.d" {
+		t.Errorf("verify: %q", f.Verify)
 	}
 }

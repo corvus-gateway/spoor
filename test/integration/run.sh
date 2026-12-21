@@ -273,6 +273,7 @@ webshell|suspicious|wp-content/uploads/.htaccess|uploads .htaccess running .jpg 
 webshell|suspicious|/var/www/html/.user.ini|.user.ini running an uploaded x.jpg before every PHP page
 event-hooks|suspicious|@pkghook|package manager hook (APT setting or dnf plugin) starting a /tmp program
 event-hooks|suspicious|/etc/update-motd.d/137-python-upgrades|login message script with a reverse shell
+event-hooks|suspicious|/etc/NetworkManager/dispatcher.d/90-ifup.bak|network event script named like a backup file that adds a login key
 listening-ports|suspicious|socat|socat bind shell on port 4444
 listening-ports|suspicious|/etc/kinsing|renamed listener in /etc on port 4445
 temp-files|suspicious|/dev/shm/.x/kswapd0|stopped program in a hidden /dev/shm directory

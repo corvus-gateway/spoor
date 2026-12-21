@@ -81,7 +81,14 @@ server or from the request itself. The check reads these three settings in:
   `/www/server/panel/vhost`, ...): Apache `php_value`/`php_admin_value`,
   nginx `fastcgi_param PHP_VALUE "auto_prepend_file=..."`;
 - `.user.ini` and `.htaccess` files anywhere in a web root, which whoever
-  can write to the site can create.
+  can write to the site can create; and files of the name a
+  `user_ini.filename` setting gives PHP to read instead of `.user.ini`.
+
+The settings are read the way PHP and Apache read them: Windows line ends
+and a byte order mark at the start do not hide a line, and `.htaccess`
+lines joined with a backslash at the end are read as one. `.user.ini` and
+`.htaccess` files are read whole (up to 16 MiB), so padding with comments
+does not move a setting out of sight; a larger one is reported as Review.
 
 Commented-out lines, empty values and `none` are the defaults and are not
 reported. A settings file that a package installed and that is unchanged is
@@ -98,6 +105,7 @@ up next to that file.
 | Suspicious | A PHP file (not a do-nothing index file) in an upload directory | Upload directories are for pictures and documents; web shells are commonly uploaded there. |
 | Suspicious | `auto_prepend_file`/`auto_append_file` names a file in `/tmp`, `/var/tmp` or `/dev/shm`, in an upload directory, with a hidden name or directory, with a picture or text extension (`.jpg`, `.png`, `.ico`, `.txt`, ...), a file whose content matches a strong pattern, or a web address or stream (`php://input`, `data:`, `http://`) | Code that runs on every page does not live in such places; this is how a "picture" in the uploads folder becomes a web shell. |
 | Review | Any other `auto_prepend_file`/`auto_append_file`; the finding names the file and holds its SHA-256 | Web application firewalls and profilers use the setting on purpose, intruders use it too. The grade is not lowered for a familiar file name. |
+| Review | A `.user.ini` or `.htaccess` file larger than 16 MiB | Real ones are a few lines; the web server reads all of it, the check cannot. |
 | Review | `allow_url_include` is on | Off by default since PHP 5.2; turns an include bug into remote code execution. |
 | Review | A PHP file that calls `eval`/`assert`/`create_function` and contains heavy obfuscation (a base64-like run of 1000+ characters, a chain of 8+ `chr()` calls, or 40+ `\x` escapes in a row) | Web shells are hidden this way, but so are some commercial themes and plugins. |
 

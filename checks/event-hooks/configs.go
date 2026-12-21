@@ -192,7 +192,30 @@ func aptHook(key string) (hook, progOnly bool) {
 	if strings.HasPrefix(k, "dir::bin::") {
 		return true, true
 	}
+	// The hooks of the apt command itself ("AptCli::Hooks::Install").
+	if strings.HasPrefix(k, "aptcli::hooks::") {
+		return true, false
+	}
 	return false, false
+}
+
+// dpkgOptionHook returns the command of a dpkg option that makes dpkg run
+// one ("--post-invoke=cmd", or "post-invoke=cmd" in dpkg.cfg), and the
+// option's name.
+func dpkgOptionHook(opt string) (name, cmd string, ok bool) {
+	opt = strings.TrimLeft(strings.TrimSpace(opt), "-")
+	name, cmd, found := strings.Cut(opt, "=")
+	if !found {
+		// dpkg.cfg also takes "option value".
+		name, cmd, found = strings.Cut(opt, " ")
+	}
+	name = strings.ToLower(strings.TrimSpace(name))
+	cmd = strings.Trim(strings.TrimSpace(cmd), `"'`)
+	switch name {
+	case "pre-invoke", "post-invoke", "status-logger":
+		return name, cmd, found && cmd != ""
+	}
+	return "", "", false
 }
 
 // aptFileName reports whether APT reads a file of apt.conf.d: names of
@@ -243,6 +266,12 @@ func (r *run) aptCommands(b []byte, depth int) []command {
 		if is, prog := aptHook(it.key); is && strings.TrimSpace(it.value) != "" {
 			cmds = append(cmds, command{label: it.key, text: it.value, progOnly: prog})
 		}
+		// Options APT hands to dpkg can themselves name a command.
+		if strings.HasPrefix(strings.ToLower(strings.Trim(it.key, ":")), "dpkg::options") {
+			if name, cmd, ok := dpkgOptionHook(it.value); ok {
+				cmds = append(cmds, command{label: it.key + " --" + name, text: cmd})
+			}
+		}
 	}
 	return cmds
 }
@@ -260,6 +289,27 @@ func (r *run) apt() {
 			continue
 		}
 		r.settings(h, r.aptCommands(h.data, 0))
+	}
+}
+
+// dpkgCfg reads dpkg's own settings files, where "pre-invoke=", "post-invoke="
+// and "status-logger=" lines name commands dpkg runs at every package
+// operation.
+func (r *run) dpkgCfg() {
+	files := []string{"/etc/dpkg/dpkg.cfg"}
+	files = append(files, r.list("/etc/dpkg/dpkg.cfg.d", 0, "", skipRunParts)...)
+	for _, p := range files {
+		h, ok := r.read(p, kindDpkgCfg)
+		if !ok {
+			continue
+		}
+		var cmds []command
+		for _, l := range systemdunits.ScriptLines(h.data) {
+			if name, cmd, ok := dpkgOptionHook(l); ok {
+				cmds = append(cmds, command{label: name, text: cmd})
+			}
+		}
+		r.settings(h, cmds)
 	}
 }
 
@@ -392,33 +442,67 @@ func parseLogrotate(b []byte) (cmds []command, includes []string) {
 	return cmds, includes
 }
 
+// maxLogrotateFiles caps the files read by following "include" lines.
+const maxLogrotateFiles = 5000
+
 func (r *run) logrotate() {
 	files := []string{"/etc/logrotate.conf"}
-	dirs := []string{"/etc/logrotate.d"}
-	if b, err := r.ctx.Root.ReadFileLimit("/etc/logrotate.conf", 1<<20); err == nil {
-		_, inc := parseLogrotate(b)
+	files = append(files, r.list("/etc/logrotate.d", 0, "", skipLogrotate)...)
+	seenDir := map[string]bool{"/etc/logrotate.d": true}
+	// include adds the file or directory an "include" line names, in
+	// whichever file the line is (also one a package installed).
+	include := func(inc []string) {
 		for _, p := range inc {
-			if !strings.HasPrefix(p, "/") {
+			if !strings.HasPrefix(p, "/") || len(files) >= maxLogrotateFiles {
 				continue
 			}
-			if st, err := r.ctx.Root.Stat(p); err == nil && st.IsDir() {
-				dirs = append(dirs, path.Clean(p))
-			} else if err == nil {
-				files = append(files, path.Clean(p))
+			p = path.Clean(p)
+			st, err := r.ctx.Root.Stat(p)
+			switch {
+			case err != nil:
+			case st.IsDir() && !seenDir[p]:
+				seenDir[p] = true
+				files = append(files, r.list(p, 0, "", skipLogrotate)...)
+			case st.Mode().IsRegular():
+				files = append(files, p)
 			}
 		}
 	}
-	for _, d := range dirs {
-		files = append(files, r.list(d, 0, "", skipLogrotate)...)
-	}
-	for _, p := range files {
+	for i := 0; i < len(files) && i < maxLogrotateFiles; i++ {
+		p := files[i]
+		if r.ctx.Err() != nil {
+			return
+		}
 		h, ok := r.read(p, kindLogrotate)
 		if !ok {
+			// Skipped as packaged and unchanged (or read before): its
+			// include lines still count.
+			if b, err := r.ctx.Root.ReadFileLimit(p, 1<<20); err == nil && r.includeOnce(p) {
+				_, inc := parseLogrotate(b)
+				include(inc)
+			}
 			continue
 		}
-		cmds, _ := parseLogrotate(h.data)
+		cmds, inc := parseLogrotate(h.data)
+		if r.includeOnce(p) {
+			include(inc)
+		}
 		r.settings(h, cmds)
 	}
+}
+
+// includeOnce reports whether the include lines of p have not been
+// followed yet.
+func (r *run) includeOnce(p string) bool {
+	c, err := r.ctx.Root.Resolve(p)
+	if err != nil {
+		c = p
+	}
+	if r.included[c] {
+		return false
+	}
+	r.included[c] = true
+	return true
 }
 
 // --- modprobe -----------------------------------------------------------------

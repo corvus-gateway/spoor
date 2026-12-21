@@ -62,7 +62,7 @@ var phpFpmGlobs = []string{
 // settings (Apache php_admin_value, nginx fastcgi_param PHP_VALUE).
 var phpServerConfDirs = []string{"/etc/nginx", "/etc/apache2", "/etc/httpd", "/www/server/panel/vhost", "/www/server/nginx/conf", "/www/server/apache/conf", "/usr/local/nginx/conf", "/usr/local/lsws/conf"}
 
-const phpNames = `(auto_prepend_file|auto_append_file|allow_url_include)`
+const phpNames = `(auto_prepend_file|auto_append_file|allow_url_include|user_ini\.filename)`
 
 var (
 	// "auto_prepend_file = /path" in php.ini, conf.d and .user.ini (lines
@@ -106,10 +106,57 @@ func phpValue(v string) string {
 	return strings.TrimSpace(v)
 }
 
+// phpText prepares a settings text for the line patterns: a byte order
+// mark at the start is dropped, Windows line ends become plain ones, and
+// lines ending in a backslash are joined
+// with the next one, as Apache does for .htaccess and its configuration.
+func phpText(text string, apache bool) string {
+	text = strings.TrimPrefix(text, "\xef\xbb\xbf")
+	if strings.Contains(text, "\r") {
+		// Windows line ends, which the line patterns do not match.
+		text = strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(text)
+	}
+	if apache && strings.Contains(text, "\\\n") {
+		text = strings.ReplaceAll(text, "\\\n", " ")
+	}
+	return text
+}
+
+// maxSettings is how much of a settings file is read. It is far above the
+// size of real ones, so that padding a file with comments does not move
+// the setting out of sight.
+const maxSettings = sysview.DefaultMaxRead
+
+// settingsText returns the whole text of a per-directory settings file
+// (.htaccess, .user.ini) of which head, the first maxRead bytes, was read.
+// A file too large to read is reported: PHP and Apache read all of it.
+func (r *run) settingsText(p string, head []byte, size int64) (string, bool) {
+	if size <= int64(len(head)) {
+		return string(head), true
+	}
+	b, err := r.ctx.Root.ReadFileLimit(p, maxSettings)
+	if err == nil {
+		return string(b), true
+	}
+	r.addFinding(check.Finding{
+		Severity:    check.Review,
+		Key:         "php:" + p + ":too-large",
+		Path:        p,
+		Title:       "Settings file in the web root is too large to read: " + p,
+		Reason:      fmt.Sprintf("The file is %d bytes; real ones are a few lines. The web server and PHP read all of it, so a setting that runs a file on every page (auto_prepend_file) may be hidden behind the padding.", size),
+		Verify:      "sudo ls -la " + check.Quote(p) + "; sudo grep -a -n -i -E 'auto_(prepend|append)_file|allow_url_include' " + check.Quote(p),
+		Benign:      "Rarely legitimate; a file another program wrote into by mistake.",
+		Evidence:    map[string]string{"size": fmt.Sprint(size)},
+		Fingerprint: check.HashString(fmt.Sprint(size)),
+	})
+	return "", false
+}
+
 // phpSettings extracts the settings from a file's text with the given
 // syntaxes.
 func phpSettings(file, where, text string, res ...*regexp.Regexp) []phpSetting {
 	var out []phpSetting
+	text = phpText(text, where != "PHP settings file" && where != "PHP-FPM pool file" && where != userIniWhere)
 	for _, re := range res {
 		if re == phpNginxRe {
 			for _, m := range re.FindAllStringSubmatch(text, -1) {
@@ -144,7 +191,7 @@ func (r *run) phpConfig() {
 		if r.unchanged(c) {
 			return
 		}
-		b, err := r.ctx.Root.ReadFileLimit(p, maxRead)
+		b, err := r.ctx.Root.ReadFileLimit(p, maxSettings)
 		if err != nil {
 			return
 		}
@@ -192,7 +239,7 @@ func (r *run) phpTarget(s phpSetting) (target string, known bool) {
 		return path.Clean(v), true
 	}
 	base := path.Base(s.file)
-	if base == ".user.ini" || base == ".htaccess" {
+	if base == ".user.ini" || base == ".htaccess" || r.userIni[base] {
 		t := path.Join(path.Dir(s.file), v)
 		if st, err := r.ctx.Root.Stat(t); err == nil && st.Mode().IsRegular() {
 			return t, true
@@ -218,6 +265,19 @@ func (r *run) phpSetting(s phpSetting) {
 		Evidence: map[string]string{"line": heur.Truncate(s.line, 200), "set_in": s.where},
 	}
 	grep := "grep -n -i -E 'auto_(prepend|append)_file|allow_url_include' " + check.Quote(s.file)
+	if s.name == "user_ini.filename" {
+		// PHP reads per-directory settings from files of this name
+		// instead of ".user.ini": they are read the same way.
+		if v := s.value; v != "" && !strings.Contains(v, "/") && len(v) <= 255 {
+			r.mu.Lock()
+			if r.userIni == nil {
+				r.userIni = map[string]bool{}
+			}
+			r.userIni[v] = true
+			r.mu.Unlock()
+		}
+		return
+	}
 	if s.name == "allow_url_include" {
 		switch strings.ToLower(s.value) {
 		case "on", "1", "true", "yes":

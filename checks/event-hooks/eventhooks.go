@@ -40,7 +40,7 @@ func (Check) Meta() check.Meta {
 		Attack: []string{"T1546", "T1546.016", "T1037", "T1059"},
 		Tier:   check.TierFile,
 		Watch: []string{
-			"/etc/apt/apt.conf", "/etc/apt/apt.conf.d",
+			"/etc/apt/apt.conf", "/etc/apt/apt.conf.d", "/etc/dpkg/dpkg.cfg", "/etc/dpkg/dpkg.cfg.d",
 			"/etc/dnf/dnf.conf", "/etc/dnf/plugins", "/etc/dnf/plugins/post-transaction-actions.d", "/etc/dnf/libdnf5-plugins/actions.d", "/etc/yum/post-actions",
 			"/usr/lib/python3*/site-packages/dnf-plugins", "/usr/lib/yum-plugins",
 			"/etc/update-motd.d",
@@ -196,6 +196,12 @@ var (
 		benign: "A hook added by a backup, snapshot or restart-notification tool that was installed without a package.",
 		attack: []string{"T1546.016"},
 	}
+	kindDpkgCfg = &kind{
+		what:   "dpkg settings file",
+		when:   "dpkg runs the commands of its pre-invoke, post-invoke and status-logger settings as root at every package installation, upgrade or removal, also from automatic upgrades",
+		benign: "A hook written by an administrator to snapshot or record package changes.", skip: skipRunParts,
+		attack: []string{"T1546.016"},
+	}
 	kindDnfAction = &kind{
 		what:   "package manager action file",
 		when:   "The dnf actions plugins run the commands in these files as root when packages are installed, updated or removed",
@@ -283,12 +289,14 @@ var places = []place{
 
 // run is the state of one Run.
 type run struct {
-	ctx    *check.Context
-	an     *analyzer
-	out    []check.Finding
-	seen   map[string]bool // finding keys
-	files  map[string]bool // canonical paths already read
-	denied []string
+	ctx   *check.Context
+	an    *analyzer
+	out   []check.Finding
+	seen  map[string]bool // finding keys
+	files map[string]bool // canonical paths already read
+	// included holds the logrotate files whose include lines were followed.
+	included map[string]bool
+	denied   []string
 }
 
 // Run reads every hook place.
@@ -296,14 +304,14 @@ func (Check) Run(ctx *check.Context) ([]check.Finding, error) {
 	if !ctx.Pkg.Known() {
 		ctx.Note("event-hooks: no package database found; hooks are listed without judging who installed them")
 	}
-	r := &run{ctx: ctx, an: newAnalyzer(ctx), seen: map[string]bool{}, files: map[string]bool{}}
+	r := &run{ctx: ctx, an: newAnalyzer(ctx), seen: map[string]bool{}, files: map[string]bool{}, included: map[string]bool{}}
 	for _, pl := range places {
 		if ctx.Err() != nil {
 			return r.out, ctx.Err()
 		}
 		r.place(pl)
 	}
-	steps := []func(){r.apt, r.dnf, r.logrotate, r.modprobe, r.inetd, r.interfaces, r.dpkgScripts}
+	steps := []func(){r.apt, r.dpkgCfg, r.dnf, r.logrotate, r.modprobe, r.inetd, r.interfaces, r.dpkgScripts}
 	for _, step := range steps {
 		if ctx.Err() != nil {
 			return r.out, ctx.Err()
@@ -331,6 +339,16 @@ func (r *run) add(f check.Finding) {
 		return
 	}
 	r.seen[f.Key] = true
+	if cleanText(f.Path) != f.Path {
+		// A name with control characters cannot be pasted, and a line
+		// break in it would put a line of the intruder's choosing into
+		// the report: show the directory with the names escaped instead.
+		f.Verify = "sudo ls -lab " + check.Quote(cleanDir(f.Path))
+		if f.Evidence == nil {
+			f.Evidence = map[string]string{}
+		}
+		f.Evidence["note_name"] = "the file name holds control characters, shown as ? here"
+	}
 	f.Title, f.Reason = cleanText(f.Title), cleanText(f.Reason)
 	for k, v := range f.Evidence {
 		f.Evidence[k] = cleanText(v)
@@ -605,6 +623,16 @@ func (r *run) report(h hook) {
 		f.Reason = "Listed so that new or changed hooks are noticed: " + unowned + ". Its commands only print text, tell a service to reload or remove cached files."
 	}
 	r.add(f)
+}
+
+// cleanDir returns the closest directory above p whose path has no
+// control characters.
+func cleanDir(p string) string {
+	d := path.Dir(p)
+	for d != "/" && d != "." && cleanText(d) != d {
+		d = path.Dir(d)
+	}
+	return d
 }
 
 // cleanText replaces control characters and Unicode direction overrides

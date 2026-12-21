@@ -14,6 +14,8 @@ type simple struct {
 	// opaque is set when the command holds something the parser does not
 	// follow (a here-document that expands commands).
 	opaque bool
+	// piped is set when the command reads the output of the one before it.
+	piped bool
 }
 
 type redirect struct {
@@ -119,7 +121,9 @@ func (p *shParser) list(term byte) {
 	flush := func() {
 		endWord()
 		st.redir = 0
+		piped := st.cur.piped
 		if len(st.cur.argv) > 0 || len(st.cur.writes) > 0 || st.cur.opaque {
+			piped = false
 			if len(st.cur.argv) >= 2 && st.cur.argv[0] == "function" {
 				p.funcs[st.cur.argv[1]] = true
 			}
@@ -129,7 +133,8 @@ func (p *shParser) list(term byte) {
 			}
 		}
 		st.pendDocs = nil
-		st.cur = simple{}
+		// A pipe sign followed by a line end: the next command is the reader.
+		st.cur = simple{piped: piped}
 		st.lead = 0
 	}
 	if p.depth > maxShellDepth {
@@ -150,9 +155,11 @@ func (p *shParser) list(term byte) {
 				p.i += 2
 				continue
 			}
-			if p.i+1 < len(p.s) {
-				st.word.WriteByte(p.s[p.i+1])
+			if p.i+1 >= len(p.s) {
+				p.i++ // a backslash at the very end escapes nothing
+				continue
 			}
+			st.word.WriteByte(p.s[p.i+1])
 			st.inWord, st.quoted = true, true
 			p.i += 2
 		case c == '\'':
@@ -256,6 +263,14 @@ func (p *shParser) list(term byte) {
 		case c == '|':
 			flush()
 			p.i++
+			if p.i < len(p.s) && p.s[p.i] == '|' {
+				p.i++ // "||"
+			} else {
+				st.cur.piped = true
+				if p.i < len(p.s) && p.s[p.i] == '&' {
+					p.i++ // "|&"
+				}
+			}
 		case c == '&':
 			if p.i+1 < len(p.s) && p.s[p.i+1] == '>' {
 				// "&> file" writes both outputs to the file.

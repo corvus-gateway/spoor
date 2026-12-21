@@ -46,6 +46,22 @@ func (r *run) dumps() {
 	for _, p := range r.list("/etc/ssh") {
 		r.sniff(p, placeSSH)
 	}
+	// Key files kept per user below /etc/ssh (AuthorizedKeysFile
+	// /etc/ssh/authorized_keys/%u).
+	if subs, err := r.ctx.Root.ReadDir("/etc/ssh"); err == nil {
+		n := 0
+		for _, e := range subs {
+			if !e.IsDir() {
+				continue
+			}
+			if n++; n > 20 {
+				break
+			}
+			for _, p := range r.list(path.Join("/etc/ssh", e.Name())) {
+				r.sniff(p, placeSSH)
+			}
+		}
+	}
 	for _, d := range systemFileDirs {
 		for _, p := range r.list(d) {
 			r.sniff(p, placeSystem)

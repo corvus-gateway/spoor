@@ -19,6 +19,47 @@ var confGlobs = []string{
 	"/usr/local/etc/redis*.conf", "/usr/local/etc/redis*/*.conf",
 	"/usr/local/etc/valkey*.conf", "/usr/local/etc/valkey*/*.conf",
 	"/usr/local/etc/keydb*.conf", "/usr/local/etc/keydb*/*.conf",
+	// Installs from source, which is how old and unprotected versions
+	// usually got onto a server.
+	"/usr/local/redis*/*.conf", "/usr/local/redis*/etc/*.conf", "/usr/local/redis*/conf/*.conf",
+	"/usr/local/valkey*/*.conf", "/usr/local/valkey*/etc/*.conf", "/usr/local/valkey*/conf/*.conf",
+	"/opt/redis*/*.conf", "/opt/redis*/etc/*.conf", "/opt/redis*/conf/*.conf",
+	"/opt/valkey*/*.conf", "/opt/valkey*/etc/*.conf", "/opt/valkey*/conf/*.conf",
+	"/opt/keydb*/*.conf", "/opt/keydb*/etc/*.conf", "/opt/keydb*/conf/*.conf",
+}
+
+// nearConfs are tried next to a running server's program and working
+// directory: its process title no longer names the file it was started
+// with ("redis-server *:6379").
+var nearConfs = []string{"redis*.conf", "valkey*.conf", "keydb*.conf", "[0-9]*.conf", "sentinel*.conf"}
+
+// near returns the configuration files lying around a running server.
+func (r *run) near(s server) []string {
+	dirs := map[string]bool{}
+	if c := s.p.Cwd; strings.HasPrefix(c, "/") {
+		dirs[path.Clean(c)] = true
+	}
+	if e := strings.TrimSuffix(s.p.Exe, " (deleted)"); strings.HasPrefix(e, "/") {
+		d := path.Dir(e) // .../bin or .../src
+		up := path.Dir(d)
+		dirs[d] = true
+		if up != "/" && up != "/usr" {
+			dirs[up], dirs[path.Join(up, "etc")], dirs[path.Join(up, "conf")] = true, true, true
+		}
+	}
+	var out []string
+	for _, d := range sortedKeys(dirs) {
+		for _, n := range nearConfs {
+			ms, _ := r.ctx.Root.Glob(path.Join(globEscape(d), n))
+			out = append(out, ms...)
+		}
+	}
+	return out
+}
+
+// globEscape makes a directory name safe as the fixed part of a pattern.
+func globEscape(s string) string {
+	return strings.NewReplacer(`\`, `\\`, "*", `\*`, "?", `\?`, "[", `\[`).Replace(s)
 }
 
 // unitGlobs are systemd units whose ExecStart may name another
@@ -29,8 +70,9 @@ var unitGlobs = []string{
 	"/lib/systemd/system/redis*.service", "/lib/systemd/system/valkey*.service", "/lib/systemd/system/keydb*.service",
 }
 
-// defaultDataDirs are the data directories the packages use.
-var defaultDataDirs = []string{"/var/lib/redis", "/var/lib/valkey", "/var/lib/keydb"}
+// defaultDataDirs are the directories the packages give the server to
+// write to: for its data and for its log.
+var defaultDataDirs = []string{"/var/lib/redis", "/var/lib/valkey", "/var/lib/keydb", "/var/log/redis", "/var/log/valkey", "/var/log/keydb"}
 
 // maxInclude bounds how deep "include" lines are followed.
 const maxInclude = 3
@@ -62,6 +104,9 @@ func (r *run) configs(procs []server) {
 			continue
 		}
 		for _, p := range s.confs {
+			cand[p] = true
+		}
+		for _, p := range r.near(s) {
 			cand[p] = true
 		}
 	}
@@ -190,6 +235,15 @@ func namesServer(s string) bool {
 func (r *run) judgeTarget(c *conf) {
 	dir, name := value(c.Dir), value(c.DBFile)
 	kind := classifyDir(dir)
+	// The same directory reached through a symbolic link.
+	real := ""
+	if strings.HasPrefix(dir, "/") {
+		if g, err := r.ctx.Root.Resolve(dir); err == nil && g != path.Clean(dir) {
+			if k := classifyDir(g); k != placeNone && (kind == placeNone || k.strong() && !kind.strong()) {
+				kind, real = k, g
+			}
+		}
+	}
 	why := hostileName(name)
 	if kind == placeNone && why == "" {
 		return
@@ -225,6 +279,10 @@ func (r *run) judgeTarget(c *conf) {
 	}
 	if dir != "" {
 		f.Evidence["dir"] = dir
+	}
+	if real != "" {
+		f.Evidence["dir_resolves_to"] = real
+		f.Reason += " The directory named is a symbolic link to " + real + "."
 	}
 	if name != "" {
 		f.Evidence["dbfilename"] = name
@@ -355,7 +413,9 @@ func (r *run) dataDirs() {
 		}
 		for _, p := range r.list(d) {
 			base := path.Base(p)
-			isDump := w.names[base]
+			// The configured dump name, or any name that says "database
+			// dump" (the configuration may point elsewhere by now).
+			isDump := w.names[base] || strings.HasSuffix(strings.ToLower(base), ".rdb")
 			// In a directory only a configuration names (it may hold other
 			// software), only a library or the dump file itself counts.
 			if !w.any && !isDump && !strings.HasSuffix(base, ".so") {
@@ -376,8 +436,8 @@ func (r *run) dataDirs() {
 				Severity: check.Review,
 				Key:      "data-elf:" + p,
 				Path:     p,
-				Title:    "Compiled program in Redis's data directory: " + p,
-				Reason:   "Redis keeps only its database files here (dump.rdb, append-only files). A compiled program or library in this directory is what remains when an attacker made Redis fetch a module through replication: the attacker's server sends a library where the database dump would be, and Redis is then told to load it.",
+				Title:    "Compiled program among Redis's data files: " + p,
+				Reason:   "Redis keeps only database files (dump.rdb, append-only files) or logs in this directory, and the account Redis runs as can write to it. A compiled program or library in this directory is what remains when an attacker made Redis fetch a module through replication: the attacker's server sends a library where the database dump would be, and Redis is then told to load it.",
 				Verify:   "sudo ls -l " + check.Quote(p) + "; sudo sha256sum " + check.Quote(p),
 				Benign:   "An add-on module an administrator keeps next to the data.",
 				Evidence: map[string]string{"data_directory": d},

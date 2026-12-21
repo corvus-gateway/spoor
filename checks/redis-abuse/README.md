@@ -41,10 +41,10 @@ starts with `REDIS` and four digits (`VALKEY` and three digits since Valkey
 | Place | Files looked at |
 | --- | --- |
 | Cron | `/etc/crontab`, `/etc/anacrontab` and every file (hidden ones too) directly in `/etc/cron.d`, `/var/spool/cron`, `/var/spool/cron/crontabs`, `/var/spool/cron/tabs`, `/etc/cron.{hourly,daily,weekly,monthly}` |
-| SSH | every file directly in the `.ssh` directory of every home directory (`/etc/passwd` homes, service accounts included; `/root`; directories under `/home` that no account uses) and in `/etc/ssh` |
+| SSH | every file directly in the `.ssh` directory of every home directory (`/etc/passwd` homes, service accounts included; `/root`; directories under `/home` that no account uses), in `/etc/ssh` and in its subdirectories (`/etc/ssh/authorized_keys/<user>`) |
 | System | every file directly in `/etc`, `/etc/sudoers.d`, `/etc/profile.d`, `/etc/init.d`, `/etc/rc.d`, `/etc/systemd/system`, `/etc/ld.so.conf.d`, `/etc/pam.d` |
-| Home directories | files directly in a home directory (not the system directories some service accounts have as home, such as `/usr/sbin`) whose name something else reads or runs: `root`, `crontab`, `authorized_keys`, `passwd`, `.bashrc`, `.profile`, ... or ending in `.php`, `.sh`, `.so`, `.py`, ... |
-| Web roots | script files (`.php`, `.phtml`, `.jsp`, `.sh`, `.cgi`, ...) up to four levels below `/var/www`, `/srv/www`, `/srv/http`, `/usr/share/nginx/html` |
+| Home directories | files directly in a home directory (not the system directories some service accounts have as home, such as `/usr/sbin`) whose name something else reads or runs: `root`, `crontab`, `authorized_keys`, `passwd`, `.bashrc`, `.profile`, `.zshenv`, `.htaccess`, `rc.local`, `ld.so.preload`, ... or ending in `.php`, `.sh`, `.so`, `.py`, ... |
+| Web roots | script files (`.php`, `.phtml`, `.jsp`, `.sh`, `.cgi`, ...) up to four levels below `/var/www`, `/srv/www`, `/srv/http`, `/usr/share/nginx/html`, `/usr/local/nginx/html`, `/usr/local/apache2/htdocs`, `/opt/lampp/htdocs`, `/www/wwwroot`, `/home/wwwroot` |
 
 Cron and SSH files are read up to 1 MiB and count as a dump when they start
 with the header **or** contain the `redis-ver`/`redis-bits` fields anywhere
@@ -56,10 +56,16 @@ line each, shortened, passwords in URLs replaced).
 
 **2. Redis configuration.** `/etc/redis*.conf`, `*.conf` in `/etc/redis`,
 `/etc/valkey`, `/etc/keydb` (and one level below), `/usr/local/etc/redis*`,
-`/usr/local/etc/valkey*`, `/usr/local/etc/keydb*`; files named `*.conf` on the
+`/usr/local/etc/valkey*`, `/usr/local/etc/keydb*`; the usual places of installs
+from source (`/usr/local/redis*`, `/opt/redis*`, `/opt/valkey*`, `/opt/keydb*`
+and their `etc` and `conf` directories); files named `*.conf` on the
 `ExecStart=` line of a systemd unit that starts `redis-server`,
 `valkey-server` or `keydb-server`; files named on the command line of a
-running server; and the files they `include`. The settings that matter are
+running server; files named `redis*.conf`, `valkey*.conf`, `keydb*.conf`,
+`<port>.conf` or `sentinel*.conf` in a running server's working directory, next
+to its program and in `../`, `../etc`, `../conf` from there (a server's process
+title does not name its configuration file); and the files they `include`. A
+`dir` that is a symbolic link is judged by where it leads. The settings that matter are
 `dir` and `dbfilename` (where the dump goes) and `loadmodule`; the last `dir`
 and `dbfilename` win, as in Redis. `CONFIG REWRITE` writes the running
 settings back into the file, so an attacker's change survives there (often
@@ -67,8 +73,9 @@ after the attack tool calls it, sometimes when a Sentinel or an administrator
 does). Passwords (`requirepass`, `masterauth`, ACL rules) are read to know
 whether one is set and never shown.
 
-Also the data directories (`/var/lib/redis`, `/var/lib/valkey`,
-`/var/lib/keydb` and every absolute `dir` of a configuration): compiled
+Also the directories the server can write to (`/var/lib/redis`,
+`/var/lib/valkey`, `/var/lib/keydb`, `/var/log/redis`, `/var/log/valkey`,
+`/var/log/keydb` and every absolute `dir` of a configuration): compiled
 programs (ELF files) lying directly in them.
 
 **3. Running servers** (needs `/proc`; skipped quietly on an offline disk or
@@ -105,12 +112,15 @@ counted in a note; the check never treats them as clean.
 | Configuration: `dir` is `/root` or a web root, with an ordinary file name | Review | Usually Redis started by hand from there; also a place attackers use. |
 | Configuration: `loadmodule` from `/tmp`, `/var/tmp`, `/dev/shm` or a hidden path | Suspicious | Real modules are installed under `/usr/lib`, `/usr/local/lib`, `/opt`. |
 | Configuration: `loadmodule` from Redis's own data directory | Review | The server could have written the file itself (module fetched through replication). |
-| The dump file of a configuration (`dir`/`dbfilename`, default `dump.rdb`) is a compiled program | Suspicious | What a module sent through replication looks like on disk. |
-| Another compiled program in a data directory, not from a package (any ELF file in `/var/lib/redis`, `/var/lib/valkey`, `/var/lib/keydb`; `*.so` in other configured directories) | Review | Redis keeps only database files there. |
+| The dump file of a configuration (`dir`/`dbfilename`, default `dump.rdb`), or any `*.rdb` file in such a directory, is a compiled program | Suspicious | What a module sent through replication looks like on disk. |
+| Another compiled program in a data or log directory, not from a package (any ELF file in `/var/lib/redis`, `/var/log/redis` and the Valkey and KeyDB ones; `*.so` in other configured directories) | Review | Redis keeps only database files there. |
 | Running server whose working directory is a cron, `.ssh` or system directory | Suspicious | The server is pointed there right now; the next save plants the file. |
 | Running server (not in a container) whose working directory is `/root` or a web root | Review | Started by hand there; the dump lands among files that are run. |
-| Running server with code loaded from a temporary or hidden path, from memory only (`memfd`), or from a file in its data directory that was deleted or that belongs to the non-root user the server runs as | Suspicious | A module the attacker loaded. System libraries replaced by a package update (shown as deleted under `/usr/lib`) are not counted. |
-| Running server with code loaded from another file in its data directory | Review | |
+| Running server with code loaded from a temporary or hidden path, from memory only (`memfd`), or from a file in or below its data directory that was deleted or that belongs to the non-root user the server runs as | Suspicious | A module the attacker loaded. |
+| Running server with code loaded from a directory for logs, runtime files, queues, settings or web pages (`/var/log`, `/run`, `/var/spool`, `/var/cache`, `/etc`, `/var/www`, `/dev`, `/boot`, ...) | Suspicious | The service account can write to `/var/log/redis` and `/run/redis` too; pointing `dir` there for the load and back again hides it from the working directory. |
+| Running server with code loaded from a deleted file outside the library directories (`/usr`, `/lib*`, `/opt`, `/snap`, ...) | Suspicious | Attack tools delete the module once it is loaded. System libraries replaced by a package update (shown as deleted under `/usr/lib`) are not counted. |
+| Running server with code loaded from another file in or below its data directory | Review | |
+| Running server (not in a container) with code loaded from a file elsewhere that belongs to the non-root user the server runs as | Review | The server could have written it. Normal for a Redis built and run under one account. |
 | Running server that listens on a non-loopback address while its configuration sets no password and protected mode is off | Review | **A misconfiguration, not a trace.** It is how these attacks get in. |
 
 The last finding needs the server's configuration file, and `/proc` does not
@@ -138,6 +148,23 @@ A dump in a cron or key file is usually reported by the
 Grades are never lowered because a path or name looks like known software.
 The only package test is for compiled programs in a data directory: a file
 the package database lists is not reported.
+
+What the check cannot see:
+
+- **A clean file.** An attacker who controls the server Redis replicates from
+  can make it write any bytes, so a crontab or key file written that way has
+  no dump header, and so has one the attacker tidied up afterwards. Those are
+  for the [cron](../cron/README.md) and [ssh-keys](../ssh-keys/README.md)
+  checks. What stays for this check is the configuration (if it was saved)
+  and the running server's working directory.
+- **A module that was unloaded again**, with its file removed.
+- **A server started with command-line options only** (no configuration
+  file): its working directory and loaded code are judged, "open to the
+  network" is not.
+- **What happened inside a container**: files and settings there are not
+  read.
+- Text stored deeper than 1 MiB into a dump is not shown as evidence (the
+  file is still reported).
 
 ## Common false positives
 

@@ -197,6 +197,16 @@ func (r *run) codeMappings(pid int) ([]mapping, error) {
 	return out, sc.Err()
 }
 
+// noProgramDirs hold logs, runtime files, queues, settings and web pages.
+// No package installs a shared library there, and a service account can
+// often write to its own corner of them (/var/log/redis, /run/redis).
+var noProgramDirs = []string{"/var/log", "/var/spool", "/var/run", "/run", "/var/cache", "/var/lock", "/var/mail", "/var/backups",
+	"/var/www", "/srv/www", "/srv/http", "/etc", "/dev", "/boot"}
+
+// libDirs are where packages and administrators install libraries; a
+// package update leaves the old file mapped as "(deleted)" there.
+var libDirs = []string{"/usr", "/lib", "/lib32", "/lib64", "/libx32", "/opt", "/snap", "/nix", "/gnu", "/var/lib/snapd", "/var/lib/flatpak"}
+
 // loaded reports program code a server has loaded from a place no real
 // module is installed in.
 func (r *run) loaded(s server) {
@@ -208,6 +218,10 @@ func (r *run) loaded(s server) {
 		return
 	}
 	pid := itoa(s.p.PID)
+	cwd := ""
+	if s.p.Cwd != "" {
+		cwd = path.Clean(s.p.Cwd)
+	}
 	for _, m := range maps {
 		if m.path == s.p.Exe {
 			continue
@@ -231,13 +245,28 @@ func (r *run) loaded(s server) {
 		case hidden(m.path):
 			where = "a hidden path"
 			f.Reason = moduleReason + "This server has one loaded from a hidden directory or under a hidden name."
-		case s.p.Cwd != "" && path.Dir(m.path) == path.Clean(s.p.Cwd):
+		case cwd != "" && cwd != "/" && m.path != cwd && within(m.path, []string{cwd}):
 			where = "its own data directory"
 			f.Reason = moduleReason + "This server has one loaded from the directory it writes its database to, so it may have written the file itself: attackers make Redis fetch a module through replication (REPLICAOF) and then load it."
 			if !m.deleted && !r.wroteItself(s, m.path) {
 				f.Severity = check.Review
 				f.Benign = "An add-on module an administrator keeps next to the data."
 			}
+		case within(m.path, noProgramDirs):
+			// CONFIG SET dir to a log or runtime directory the service
+			// account can write to, fetch the library, load it, and set
+			// dir back: the working directory no longer gives it away.
+			where = "a directory for data, not programs"
+			f.Reason = moduleReason + "This server has one loaded from a directory that holds logs, runtime files, settings or web pages. No package installs program libraries there, but the account Redis runs as can often write there."
+			f.Benign = "Practically never legitimate."
+		case m.deleted && !within(m.path, libDirs):
+			where = "a file that was deleted"
+			f.Reason = moduleReason + "This server has one loaded from a file outside the system's library directories that no longer exists. Attack tools delete the module once it is loaded."
+		case !s.foreign && r.wroteItself(s, m.path):
+			where = "a file its own account owns"
+			f.Severity = check.Review
+			f.Reason = moduleReason + "This server has one loaded from a file that belongs to the account the server runs as, so the server could have written the file itself: attackers make Redis fetch a module through replication (REPLICAOF) and then load it."
+			f.Benign = "Redis and its modules installed by hand under the account that runs them."
 		default:
 			continue
 		}
@@ -349,7 +378,10 @@ func (r *run) exposed(host []server) {
 			// so every file for this port must agree.
 			var cs []*conf
 			for _, c := range r.candidates(s) {
-				if c.Port == port {
+				// A file that binds to this machine only is not the one
+				// a server on a network address was started with (a
+				// sample file left next to the real one).
+				if c.Port == port && !c.loopbackOnly() {
 					cs = append(cs, c)
 				}
 			}

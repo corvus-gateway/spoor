@@ -175,6 +175,21 @@ func newConf(p string, ds []directive) *conf {
 	return c
 }
 
+// loopbackOnly reports whether the file binds the server to addresses of
+// this machine only ("bind 127.0.0.1 -::1").
+func (c *conf) loopbackOnly() bool {
+	if !c.BindSet || len(c.Bind) == 0 {
+		return false
+	}
+	for _, a := range c.Bind {
+		a = strings.TrimPrefix(a, "-")
+		if a != "localhost" && a != "::1" && !strings.HasPrefix(a, "127.") {
+			return false
+		}
+	}
+	return true
+}
+
 // defaultUserNeedsPassword reads the rules of an ACL "user default ..."
 // line: the account is closed to strangers when it is off or has a
 // password and no "nopass".
@@ -245,7 +260,11 @@ var (
 	// systemDirs are read by sudo, login shells, the boot process, the
 	// dynamic linker and PAM; "/etc" itself counts only exactly.
 	systemDirs = []string{"/etc/sudoers.d", "/etc/profile.d", "/etc/init.d", "/etc/rc.d", "/etc/systemd", "/etc/ld.so.conf.d", "/etc/pam.d", "/usr/lib/systemd/system", "/lib/systemd/system"}
-	webDirs    = []string{"/var/www", "/srv/www", "/srv/http", "/usr/share/nginx/html"}
+	// webDirs are the web roots of the distributions' packages and of the
+	// usual hand-made installs (nginx and Apache from source, XAMPP, the
+	// LNMP and BT panel layouts).
+	webDirs = []string{"/var/www", "/srv/www", "/srv/http", "/usr/share/nginx/html",
+		"/usr/local/nginx/html", "/usr/local/apache2/htdocs", "/opt/lampp/htdocs", "/www/wwwroot", "/home/wwwroot"}
 )
 
 func within(p string, dirs []string) bool {
@@ -290,8 +309,9 @@ func classifyDir(p string) placeKind {
 // user), sshd, the account files, a login shell.
 var hostileNames = map[string]bool{
 	"root": true, "crontab": true, "authorized_keys": true, "authorized_keys2": true,
-	"passwd": true, "shadow": true, "sudoers": true,
-	".bashrc": true, ".profile": true, ".bash_profile": true, ".bash_login": true, ".zshrc": true,
+	"anacrontab": true, "passwd": true, "shadow": true, "sudoers": true, "rc.local": true, "ld.so.preload": true,
+	".bashrc": true, ".profile": true, ".bash_profile": true, ".bash_login": true, ".bash_logout": true,
+	".zshrc": true, ".zshenv": true, ".zprofile": true, ".zlogin": true, ".htaccess": true,
 }
 
 // hostileExts are suffixes of programs and scripts; a database dump is

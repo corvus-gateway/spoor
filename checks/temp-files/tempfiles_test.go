@@ -968,3 +968,23 @@ func TestOverlongDirectory(t *testing.T) {
 		t.Errorf("notes = %v", notes)
 	}
 }
+
+// Notes count in plain English: "1 program", not "1 programs".
+func TestNotesSingular(t *testing.T) {
+	e := newEnv(t)
+	e.file("/tmp/new-tool", elfStatic, 0o755, 1000)
+	e.young("/tmp/new-tool")
+	_, notes := e.run()
+	n := strings.Join(notes, "\n")
+	if !strings.Contains(n, "temp-files: 1 program in /tmp changed less than 30 minutes ago and is not reported yet") || strings.Contains(n, "1 programs") {
+		t.Errorf("notes = %q", n)
+	}
+	for _, tc := range []struct {
+		n    int
+		want string
+	}{{1, "1 directory"}, {0, "0 directories"}, {13, "13 directories"}} {
+		if got := count(tc.n, "directory", "directories"); got != tc.want {
+			t.Errorf("count(%d) = %q, want %q", tc.n, got, tc.want)
+		}
+	}
+}

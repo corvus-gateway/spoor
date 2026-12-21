@@ -1,0 +1,86 @@
+================================================================================
+ spoor 0.1.0 - web-1 | Debian 12 | packages dpkg
+ 8 checks | 3s
+================================================================================
+
+! Running without root: many files could not be read and results are incomplete.
+  Run again with sudo.
+
+-- KNOWN MALICIOUS (1) ---------------------------------------------------------
+
+[1]  known-malware-aaaaaaaa  File /dev/shm/.x/kdevtmpfsi matches a known malware
+     hash
+     why:       Its SHA-256 is on a list of known malware.
+     check:     sha256sum /dev/shm/.x/kdevtmpfsi
+     also:      [5] proc-location (suspicious), [6] temp-files (suspicious),
+                [7] file-attrs (needs review), and 1 not listed here
+
+-- SUSPICIOUS (5) --------------------------------------------------------------
+
+[2]  accounts-bbbbbbbb  Account "toor" has UID 0
+     why:       A second root account is a classic backdoor.
+
+[3]  cron-cccccccc  Cron job downloads and runs a script
+     why:       It pipes a download into a shell.
+     also:      [4] redis-abuse (suspicious)
+
+[4]  redis-abuse-eeeeeeee  A Redis dump was written as root's crontab
+     why:       This is how an open Redis is turned into a root shell.
+     also:      [3] cron (suspicious)
+
+[5]  proc-location-dddddddd  kdevtmpfsi (PID 4242) runs from /dev/shm
+     why:       Programs do not normally run from shared memory.
+     also:      [1] known-malware (known malicious), and 1 not listed here
+
+[6]  temp-files-ffffffff  Program /dev/shm/.x/kdevtmpfsi in a temporary
+     directory
+     why:       Nothing normally keeps programs in /dev/shm.
+     also:      [1] known-malware (known malicious),
+                [7] file-attrs (needs review)
+
+-- NEEDS REVIEW (4) ------------------------------------------------------------
+
+[7]  file-attrs-11111111  File /dev/shm/.x/kdevtmpfsi cannot be changed or
+     deleted (immutable)
+     why:       Intruders lock their files so cleaning up fails.
+     also:      [1] known-malware (known malicious), [6] temp-files (suspicious)
+
+[8]  ssh-keys-22222222  SSH key for root
+     why:       Make sure you know whose key it is.
+
+[9]  systemd-units-33333333  systemd service app.service runs a program no
+     package installed
+     why:       Look at what it runs.
+     also:      [10] writable-exec (needs review)
+
+[10] writable-exec-44444444  User app can change /opt/app/run.sh, which systemd
+     runs as root
+     why:       Whoever can change it can run commands as root.
+     also:      [9] systemd-units (needs review)
+
+Notes: this scan could not look at everything
+  accounts: /etc/shadow not readable (open /etc/shadow: permission denied); p...
+  deleted-exe, proc-location: the program file of 210 processes could not be...
+  redis-abuse: could not read 2 files or directories (permission denied); run...
+  temp-files: 13 directories in /tmp could not be read and were not checked (...
+  temp-files: 1 file in /dev/shm could not be read and was not checked (spoor...
+  2 more with -v
+
+================================================================================
+ SUMMARY
+   Known malicious    1
+   Suspicious         5
+   Needs review       4
+   Info               1
+   The 10 findings above Info concern 5 separate objects. Findings about the
+   same object point at each other in their "also:" line.
+
+ Known malware found (1) - treat this server as compromised: isolate it and get
+ help.
+
+ Next steps
+   sudo spoor accept <ID>        hide items you checked and found normal
+   sudo spoor scan --all         also show the hidden info items (1)
+   sudo spoor scan               run as root for complete results
+   sudo spoor scan --root <dir>  scan its disk from a clean machine
+================================================================================

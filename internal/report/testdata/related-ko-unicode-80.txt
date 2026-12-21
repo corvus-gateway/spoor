@@ -1,0 +1,85 @@
+════════════════════════════════════════════════════════════════════════════════
+ spoor 0.1.0 — web-1 · Debian 12 · 패키지 DB dpkg
+ 8 검사 · 3s
+════════════════════════════════════════════════════════════════════════════════
+
+── 알려진 악성 (1) ─────────────────────────────────────────────────────────────
+
+[1]  known-malware-aaaaaaaa  File /dev/shm/.x/kdevtmpfsi matches a known malware
+     hash
+     이유:        Its SHA-256 is on a list of known malware.
+     확인:        sha256sum /dev/shm/.x/kdevtmpfsi
+     관련:        [5] proc-location (의심), [6] temp-files (의심),
+                  [7] file-attrs (확인 필요), [11] listening-ports (정보)
+
+── 의심 (5) ────────────────────────────────────────────────────────────────────
+
+[2]  accounts-bbbbbbbb  Account "toor" has UID 0
+     이유:        A second root account is a classic backdoor.
+
+[3]  cron-cccccccc  Cron job downloads and runs a script
+     이유:        It pipes a download into a shell.
+     관련:        [4] redis-abuse (의심)
+
+[4]  redis-abuse-eeeeeeee  A Redis dump was written as root's crontab
+     이유:        This is how an open Redis is turned into a root shell.
+     관련:        [3] cron (의심)
+
+[5]  proc-location-dddddddd  kdevtmpfsi (PID 4242) runs from /dev/shm
+     이유:        Programs do not normally run from shared memory.
+     관련:        [1] known-malware (알려진 악성), [11] listening-ports (정보)
+
+[6]  temp-files-ffffffff  Program /dev/shm/.x/kdevtmpfsi in a temporary
+     directory
+     이유:        Nothing normally keeps programs in /dev/shm.
+     관련:        [1] known-malware (알려진 악성), [7] file-attrs (확인 필요)
+
+── 확인 필요 (4) ───────────────────────────────────────────────────────────────
+
+[7]  file-attrs-11111111  File /dev/shm/.x/kdevtmpfsi cannot be changed or
+     deleted (immutable)
+     이유:        Intruders lock their files so cleaning up fails.
+     관련:        [1] known-malware (알려진 악성), [6] temp-files (의심)
+
+[8]  ssh-keys-22222222  SSH key for root
+     이유:        Make sure you know whose key it is.
+
+[9]  systemd-units-33333333  systemd service app.service runs a program no
+     package installed
+     이유:        Look at what it runs.
+     관련:        [10] writable-exec (확인 필요)
+
+[10] writable-exec-44444444  User app can change /opt/app/run.sh, which systemd
+     runs as root
+     이유:        Whoever can change it can run commands as root.
+     관련:        [9] systemd-units (확인 필요)
+
+── 정보 (1) ────────────────────────────────────────────────────────────────────
+
+[11] listening-ports-55555555  TCP port 3333 is open
+     관련:        [1] known-malware (알려진 악성), [5] proc-location (의심)
+
+참고: 이번 점검에서 보지 못한 부분이 있습니다
+  accounts: /etc/shadow not readable (open /etc/shadow: permission denied); pas…
+  deleted-exe, proc-location: the program file of 210 processes could not be re…
+  redis-abuse: could not read 2 files or directories (permission denied); run a…
+  temp-files: 13 directories in /tmp could not be read and were not checked (sp…
+  temp-files: 1 file in /dev/shm could not be read and was not checked (spoor i…
+  그 밖에 2건 (-v로 모두 표시)
+
+════════════════════════════════════════════════════════════════════════════════
+ 요약
+   알려진 악성        1
+   의심               5
+   확인 필요          4
+   정보               1
+   정보를 뺀 10건은 서로 다른 대상 5개에 관한 것입니다. 같은 대상을 가리키는
+   항목은 "관련:" 줄에 번호로 적었습니다.
+
+ 알려진 악성코드 1건을 찾았습니다. 서버가 침해당했다고 보고 네트워크에서 격리한
+ 뒤 도움을 받으세요.
+
+ 다음 할 일
+   sudo spoor accept <ID>        정상으로 확인한 항목을 승인해 다음부터 숨기기
+   sudo spoor scan --root <dir>  깨끗한 다른 서버에서 이 디스크를 점검
+════════════════════════════════════════════════════════════════════════════════

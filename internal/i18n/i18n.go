@@ -69,6 +69,16 @@ var ko = map[string]string{
 	"run as root":          "root 권한 없이 실행했습니다. 읽지 못한 파일이 많아 결과가 불완전합니다. sudo로 다시 실행하세요.",
 	"summary":              "요약",
 	"found":                "발견",
+	"also":                 "관련",
+	"also more":            "그 밖에 목록에 없는 %d건",
+	"objects":              "정보를 뺀 %d건은 서로 다른 대상 %d개에 관한 것입니다.",
+	"objects 1":            "정보를 뺀 %d건은 모두 같은 대상 하나에 관한 것입니다.",
+	"objects also":         "같은 대상을 가리키는 항목은 \"%s:\" 줄에 번호로 적었습니다.",
+	"notes":                "참고: 이번 점검에서 보지 못한 부분이 있습니다",
+	"notes more":           "그 밖에 %d건 (-v로 모두 표시)",
+	"partial 1":            "이번 점검에서 보지 못한 부분이 1건 있습니다 (spoor scan -v로 확인).",
+	"partial n":            "이번 점검에서 보지 못한 부분이 %d건 있습니다 (spoor scan -v로 확인).",
+	"hidden below":         "선택한 등급보다 낮은 항목 %d건은 목록에서 뺐습니다 (--min-grade)",
 }
 
 // T translates key for lang; English keys are their own text unless listed
@@ -120,4 +130,14 @@ var en = map[string]string{
 	"errors":               "checks that failed",
 	"warnings":             "warnings",
 	"run as root":          "Running without root: many files could not be read and results are incomplete. Run again with sudo.",
+	"also":                 "also",
+	"also more":            "and %d not listed here",
+	"objects":              "The %d findings above Info concern %d separate objects.",
+	"objects 1":            "The %d findings above Info all concern one object.",
+	"objects also":         "Findings about the same object point at each other in their \"%s:\" line.",
+	"notes":                "Notes: this scan could not look at everything",
+	"notes more":           "%d more with -v",
+	"partial 1":            "1 note says a part of this scan was incomplete (spoor scan -v shows it).",
+	"partial n":            "%d notes say parts of this scan were incomplete (spoor scan -v shows them).",
+	"hidden below":         "%d items below the chosen grade are not listed (--min-grade)",
 }

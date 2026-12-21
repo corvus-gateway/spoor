@@ -352,6 +352,20 @@ case " $PARTS " in *" detect "*)
 	say ""
 	say "  all findings after planting: malicious=$(count "$WORK/detect.json" malicious) suspicious=$(count "$WORK/detect.json" suspicious) review=$(count "$WORK/detect.json" review) info=$(count "$WORK/detect.json" info)"
 	if [ -n "${SPOOR_IT_VERBOSE:-}" ]; then list "$WORK/detect.json" malicious suspicious review; fi
+	# Related findings ("related" in JSON): several checks report the same planted
+	# file. Every ID must be a finding of another check in this scan and the link
+	# must go both ways; the planted traces must give at least one such pair.
+	bad=$(jq -r '(.findings | map({key: .id, value: .}) | from_entries) as $f
+		| .findings[] | . as $a | (.related // [])[]
+		| select(($f[.] == null) or ($f[.].check == $a.check) or ((($f[.].related // []) | index($a.id)) == null))
+		| "\($a.id) -> \(.)"' "$WORK/detect.json")
+	nrel=$(jq -r '[.findings[] | select((.related // []) | length > 0)] | length' "$WORK/detect.json")
+	say "  related findings (same file or process, different checks): $nrel"
+	if [ -n "$bad" ] || [ "$nrel" -eq 0 ]; then
+		say "FAIL detect: related findings are missing or inconsistent"
+		[ -z "$bad" ] || printf '%s\n' "$bad" | sed 's/^/    /'
+		FAILED=1
+	fi
 	;;
 esac
 

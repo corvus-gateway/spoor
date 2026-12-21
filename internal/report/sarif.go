@@ -119,6 +119,12 @@ func SARIF(w io.Writer, r *scan.Result) error {
 		if f.Path != "" {
 			res.Locations = []sarifLocation{{PhysicalLocation: sarifPhysical{ArtifactLocation: sarifArtifact{URI: "file://" + escapePath(f.Path)}}}}
 		}
+		// The IDs of the findings about the same object. Not
+		// relatedLocations: those are places that belong to this result,
+		// and a related finding often has no file at all (a process).
+		if len(f.Related) > 0 {
+			res.Properties["related"] = f.Related
+		}
 		if len(f.Evidence) > 0 {
 			keys := make([]string, 0, len(f.Evidence))
 			for k := range f.Evidence {

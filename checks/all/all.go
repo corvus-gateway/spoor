@@ -6,6 +6,7 @@ import (
 	_ "github.com/corvus-gateway/spoor/checks/accounts"
 	_ "github.com/corvus-gateway/spoor/checks/cron"
 	_ "github.com/corvus-gateway/spoor/checks/deleted-exe"
+	_ "github.com/corvus-gateway/spoor/checks/file-attrs"
 	_ "github.com/corvus-gateway/spoor/checks/hidden-proc"
 	_ "github.com/corvus-gateway/spoor/checks/init-scripts"
 	_ "github.com/corvus-gateway/spoor/checks/kernel-modules"

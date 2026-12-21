@@ -9,8 +9,9 @@
 // "/" and writes a cron job or an SSH key, or simply runs a miner image.
 //
 // The check only reads files: /etc/docker/daemon.json, the docker.service
-// and docker.socket units, dockerd's command line, and the per-container
-// config.v2.json and hostconfig.json under Docker's data directory. It
+// and docker.socket units, dockerd's command line, the per-container
+// config.v2.json and hostconfig.json under Docker's data directory, and the
+// opts.json of local volumes (a volume can be a bind mount of /). It
 // never talks to the Docker socket or API and never runs docker, so it
 // works on an offline disk (--root) and cannot disturb running containers.
 package dockerabuse

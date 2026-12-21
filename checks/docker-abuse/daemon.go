@@ -1,6 +1,7 @@
 package dockerabuse
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -17,6 +18,10 @@ import (
 )
 
 const daemonJSON = "/etc/docker/daemon.json"
+
+// maxSocketUnits bounds the socket units read to find those that belong
+// to docker.service; a server has a few dozen.
+const maxSocketUnits = 400
 
 // settings is what one place (daemon.json, a dockerd command line) says
 // about the API and the data directory.
@@ -230,6 +235,8 @@ func readDaemonJSON(ctx *check.Context, p string) (settings, bool) {
 		}
 		return st, false
 	}
+	// dockerd accepts a byte order mark (a file saved by a Windows editor).
+	b = bytes.TrimPrefix(b, []byte("\xef\xbb\xbf"))
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(b, &raw); err != nil {
 		ctx.Note("docker-abuse: %s is not valid JSON, its settings were not checked: %v", p, err)
@@ -288,22 +295,49 @@ func readUnits(ctx *check.Context) (st settings, unitFile string, streams []stri
 			unitFile = ""
 		}
 	}
-	for _, f := range unitFiles(units, "docker.socket") {
-		b, err := ctx.Root.ReadFile(f)
-		if err != nil {
-			continue
+	// docker.socket, and any other socket unit that hands its connections
+	// to docker.service ("Service=docker.service", the docker-tcp.socket
+	// of older guides).
+	names := []string{"docker.socket"}
+	seen := map[string]bool{"docker.socket": true}
+	for _, u := range units {
+		if !u.Dropin && strings.HasSuffix(u.Unit, ".socket") && !seen[u.Unit] && len(names) < maxSocketUnits {
+			seen[u.Unit] = true
+			names = append(names, u.Unit)
 		}
-		for _, e := range systemdunits.Parse(b) {
-			if e.Section != "Socket" || e.Key != "ListenStream" {
+	}
+	for _, name := range names {
+		var mine []string
+		file := ""
+		forDocker := name == "docker.socket"
+		for _, f := range unitFiles(units, name) {
+			b, err := ctx.Root.ReadFileLimit(f, 1<<20)
+			if err != nil {
 				continue
 			}
-			if e.Value == "" {
-				streams = nil
-				continue
+			for _, e := range systemdunits.Parse(b) {
+				if e.Section != "Socket" {
+					continue
+				}
+				switch e.Key {
+				case "Service":
+					forDocker = e.Value == "docker.service"
+				case "ListenStream":
+					if e.Value == "" {
+						mine, file = nil, ""
+						continue
+					}
+					mine = append(mine, e.Value)
+					if _, ok := parseListenStream(e.Value); ok {
+						file = f
+					}
+				}
 			}
-			streams = append(streams, e.Value)
-			if _, ok := parseListenStream(e.Value); ok {
-				socketFile = f
+		}
+		if forDocker {
+			streams = append(streams, mine...)
+			if file != "" && socketFile == "" {
+				socketFile = file
 			}
 		}
 	}
@@ -456,7 +490,7 @@ func parseHost(raw string, tls bool) (listener, bool) {
 		}
 		port = n
 	}
-	host = strings.Trim(host, "[]")
+	host = printable(strings.Trim(host, "[]"), 255)
 	if host == "" {
 		host = "127.0.0.1"
 	}
@@ -484,7 +518,7 @@ func parseListenStream(v string) (listener, bool) {
 	if err != nil || n <= 0 || n > 65535 {
 		return listener{}, false
 	}
-	h = strings.Trim(h, "[]")
+	h = printable(strings.Trim(h, "[]"), 255)
 	if h == "" {
 		h = "::"
 	}

@@ -87,10 +87,13 @@ type run struct {
 // Run walks the web roots and examines their scripts.
 func (Check) Run(ctx *check.Context) ([]check.Finding, error) {
 	roots, cgiDirs := webRoots(ctx)
-	if len(roots) == 0 {
-		return nil, nil
-	}
 	r := &run{ctx: ctx, cgiDirs: cgiDirs}
+	// PHP settings that run a file on every page are read whether or not
+	// a web root was found.
+	r.phpConfig()
+	if len(roots) == 0 {
+		return r.out, ctx.Err()
+	}
 	workers := ctx.Workers
 	if workers < 1 {
 		workers = 1
@@ -201,6 +204,8 @@ func classify(p string, cgi bool) (lang, bool) {
 	switch {
 	case path.Base(p) == ".htaccess":
 		return langHtaccess, true
+	case path.Base(p) == ".user.ini":
+		return langUserIni, true
 	case phpExt[ext] || ext == ".inc":
 		return langPHP, true
 	case ext == ".jsp" || ext == ".jspx":
@@ -294,8 +299,17 @@ func (r *run) examine(j job) {
 	if ext == ".inc" && !strings.Contains(strings.ToLower(string(b)), "<?php") {
 		return
 	}
-	if j.lang == langHtaccess {
+	switch j.lang {
+	case langHtaccess:
 		r.htaccess(j.path, b, st)
+		for _, s := range phpSettings(j.path, ".htaccess file in the web root", stripComments(string(b)), phpApacheRe) {
+			r.phpSetting(s)
+		}
+		return
+	case langUserIni:
+		for _, s := range phpSettings(j.path, ".user.ini file in the web root", string(b), phpIniRe) {
+			r.phpSetting(s)
+		}
 		return
 	}
 	res := analyze(j.lang, b)

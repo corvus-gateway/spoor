@@ -61,6 +61,34 @@ pictures). Intruders upload such a file next to a web shell disguised as
 a picture. Running `.html` files as PHP is an old legitimate practice and
 is not reported.
 
+**PHP settings that run a file on every page.** `auto_prepend_file` and
+`auto_append_file` make PHP run a file before or after every script, so an
+intruder who sets one has a web shell on every page of a site without
+changing any of the site's files; the file is often a "picture" in the
+uploads directory. `allow_url_include` lets `include` load code from another
+server or from the request itself. The check reads these three settings in:
+
+- `php.ini` and its drop-in directories: `/etc/php/*/{fpm,apache2,cli,cgi,...}/php.ini`
+  and `conf.d/*.ini`, `/etc/php.ini`, `/etc/php.d/*.ini`, Remi and SUSE
+  layouts, `/usr/local/etc/php` (source builds, the official Docker image),
+  and control panel layouts (`/www/server/php/*/etc/php.ini` of aaPanel/BT,
+  `/opt/cpanel/ea-php*`, `/opt/alt/php*`, `/opt/plesk/php/*`,
+  `/usr/local/lsws/lsphp*`, `/opt/bitnami/php`);
+- PHP-FPM pool files (`/etc/php/*/fpm/pool.d/*.conf`, `/etc/php-fpm.d/*.conf`
+  and the same panel layouts): `php_value[...]`, `php_admin_value[...]`,
+  `php_admin_flag[...]`;
+- web server configuration (`/etc/nginx`, `/etc/apache2`, `/etc/httpd`,
+  `/www/server/panel/vhost`, ...): Apache `php_value`/`php_admin_value`,
+  nginx `fastcgi_param PHP_VALUE "auto_prepend_file=..."`;
+- `.user.ini` and `.htaccess` files anywhere in a web root, which whoever
+  can write to the site can create.
+
+Commented-out lines, empty values and `none` are the defaults and are not
+reported. A settings file that a package installed and that is unchanged is
+skipped. The named file is read (first 1 MiB) with the PHP patterns above,
+whatever its extension. A relative name in `.user.ini`/`.htaccess` is looked
+up next to that file.
+
 ## Severities
 
 | Severity | When | Why |
@@ -68,6 +96,9 @@ is not reported.
 | Suspicious | Any strong pattern | Legitimate web applications practically never hand request input to eval or a shell. |
 | Suspicious | An `.htaccess` file makes PHP run pictures or text files | Used to run web shells uploaded as pictures; practically never legitimate. |
 | Suspicious | A PHP file (not a do-nothing index file) in an upload directory | Upload directories are for pictures and documents; web shells are commonly uploaded there. |
+| Suspicious | `auto_prepend_file`/`auto_append_file` names a file in `/tmp`, `/var/tmp` or `/dev/shm`, in an upload directory, with a hidden name or directory, with a picture or text extension (`.jpg`, `.png`, `.ico`, `.txt`, ...), a file whose content matches a strong pattern, or a web address or stream (`php://input`, `data:`, `http://`) | Code that runs on every page does not live in such places; this is how a "picture" in the uploads folder becomes a web shell. |
+| Review | Any other `auto_prepend_file`/`auto_append_file`; the finding names the file and holds its SHA-256 | Web application firewalls and profilers use the setting on purpose, intruders use it too. The grade is not lowered for a familiar file name. |
+| Review | `allow_url_include` is on | Off by default since PHP 5.2; turns an include bug into remote code execution. |
 | Review | A PHP file that calls `eval`/`assert`/`create_function` and contains heavy obfuscation (a base64-like run of 1000+ characters, a chain of 8+ `chr()` calls, or 40+ `\x` escapes in a row) | Web shells are hidden this way, but so are some commercial themes and plugins. |
 
 Weak signs on their own (`base64_decode`, `eval` without request input)
@@ -101,12 +132,20 @@ Run `SPOOR_WEBSHELL_CORPUS=<dir> go test -run TestCorpus
 - Plugins that keep PHP files in `wp-content/uploads` (some backup, cache
   and security plugins).
 - Obfuscated commercial themes or plugins (Review).
+- `auto_prepend_file` set by a security plugin: Wordfence's "extended
+  protection" writes `wordfence-waf.php` into the site's folder and points
+  `.user.ini` or `.htaccess` at it; NinjaFirewall, and profilers such as
+  XHProf, Tideways and Blackfire, do the same (Review, once per site;
+  `spoor accept` it after a look at the file). The finding comes back when
+  the file's content changes.
 
 ## How to verify by hand
 
 ```sh
 sudo ls -la /var/www/html/wp-content/uploads/2026/12/x.php
 sudo grep -n -E 'eval|assert|system|exec|passthru|base64_decode|\$_(GET|POST|REQUEST|COOKIE)' <file> | cut -c1-200
+sudo grep -rn -i -E 'auto_(prepend|append)_file|allow_url_include' /etc/php* /etc/php-fpm.d /etc/nginx /etc/apache2 /etc/httpd 2>/dev/null | grep -v ':\s*;'
+sudo find /var/www \( -name .user.ini -o -name .htaccess \) -exec grep -H -i -E 'auto_(prepend|append)_file' {} +
 find /var/www -name '*.php' -newer /var/www/html/wp-config.php -ls   # recently changed PHP files
 grep -E '"(POST|GET) /[^ ]*x\.php' /var/log/nginx/access.log         # who called it
 ```

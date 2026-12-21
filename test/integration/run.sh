@@ -270,6 +270,9 @@ deleted-exe|suspicious|/var/tmp/.upd|process from a deleted file
 known-malware|malicious|/tmp/spoor-selftest|known-malware self-test file
 webshell|suspicious|/var/www/html/wp-cache.php|PHP web shell eval($_POST)
 webshell|suspicious|wp-content/uploads/.htaccess|uploads .htaccess running .jpg as PHP
+webshell|suspicious|/var/www/html/.user.ini|.user.ini running an uploaded x.jpg before every PHP page
+event-hooks|suspicious|@pkghook|package manager hook (APT setting or dnf plugin) starting a /tmp program
+event-hooks|suspicious|/etc/update-motd.d/137-python-upgrades|login message script with a reverse shell
 listening-ports|suspicious|socat|socat bind shell on port 4444
 listening-ports|suspicious|/etc/kinsing|renamed listener in /etc on port 4445
 temp-files|suspicious|/dev/shm/.x/kswapd0|stopped program in a hidden /dev/shm directory

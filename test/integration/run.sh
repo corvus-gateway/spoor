@@ -259,6 +259,9 @@ pam|suspicious|pam_sysauth.so|unowned PAM module
 sudoers|suspicious|/etc/sudoers.d/90-svc|NOPASSWD ALL for a nologin account
 writable-exec|suspicious|/opt/backup/backup.sh|root cron job running a world-writable script
 writable-exec|suspicious|/var/tmp/springboot/vhost/scripts/x.sh|root service script in a chmod -R 777 directory
+docker-abuse|suspicious|api:0.0.0.0:2375|Docker API open to the network (daemon.json)
+docker-abuse|suspicious|container:dbus-helper|privileged container record with / mounted, writing a cron job
+docker-abuse|suspicious|container:netns-sync|unprivileged container record with /proc/1/root mounted, chroot and a download piped into /bin/sh
 suid|suspicious|/var/tmp/.bash|SUID copy of bash
 pkg-tampered|suspicious|@tampered|modified package binary
 pkg-unowned|review|/usr/bin/kworkerd|unowned ELF in /usr/bin

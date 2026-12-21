@@ -19,6 +19,12 @@ type verdict struct {
 	// harmless ones (printing, signalling a service, tidying a cache).
 	// Empty when every command is harmless.
 	active string
+	// foreign is the first command that starts a program (or a script)
+	// which is not an unchanged file of an installed package. In a file
+	// the administrator normally writes (/etc/network/interfaces, an
+	// edited settings file of a package) this is what separates "calls
+	// iptables-restore" from "calls something nobody can vouch for".
+	foreign string
 	// bad says why the commands are suspicious ("opens a remote shell to
 	// another machine"), "" when they are not.
 	bad string
@@ -39,6 +45,9 @@ func (v *verdict) merge(o verdict) {
 	if v.active == "" {
 		v.active = o.active
 	}
+	if v.foreign == "" {
+		v.foreign = o.foreign
+	}
 	if v.bad == "" {
 		v.bad, v.badLine = o.bad, o.badLine
 	}
@@ -53,10 +62,16 @@ func (v *verdict) merge(o verdict) {
 type analyzer struct {
 	ctx      *check.Context
 	packaged map[string]bool
+	// found caches where a program name was found in the standard
+	// program directories ("" when nowhere).
+	found map[string]string
+	// moduleRule is set while the commands of a kernel module settings
+	// file are judged: loading a second module is what those are for.
+	moduleRule bool
 }
 
 func newAnalyzer(ctx *check.Context) *analyzer {
-	return &analyzer{ctx: ctx, packaged: map[string]bool{}}
+	return &analyzer{ctx: ctx, packaged: map[string]bool{}, found: map[string]string{}}
 }
 
 // maxFollow caps the size of a script that is read because a hook runs it.
@@ -272,12 +287,25 @@ func (a *analyzer) shell(text string, depth int) verdict {
 				if iv.active != "" && v.active == "" {
 					v.active = shown
 				}
+				if iv.foreign != "" && v.foreign == "" {
+					v.foreign = shown
+				}
 				// "sh -c 'echo hi'" is as harmless as its code.
 				inlineOK = iv.bad == "" && iv.active == "" && !iv.incomplete && a.programOK(inner[0])
 			} else if ok && code != "" && v.active == "" {
 				v.active = shown
 			}
 			downloads = append(downloads, downloadTargets(inner)...)
+		}
+		if v.foreign == "" && len(inner) > 0 {
+			if prog := inner[0]; strings.ContainsAny(prog, "$`*?") || !funcs[prog] && !a.programOK(prog) {
+				v.foreign = shown
+			}
+			for _, p := range cands {
+				if !strings.HasPrefix(p, "/") || !a.isPackaged(path.Clean(p)) {
+					v.foreign = shown
+				}
+			}
 		}
 		for _, p := range cands {
 			if v.bad != "" {
@@ -305,11 +333,83 @@ func (a *analyzer) shell(text string, depth int) verdict {
 				}
 			}
 		}
+		if v.bad == "" {
+			if why := backdoor(c, inner, expand); why != "" {
+				v.bad, v.badLine = why, shown
+			}
+		}
 		if v.active == "" && (wrapped || c.opaque || !pathOK || !(inlineOK && writesOK(c)) && !a.harmless(c, inner, assigns, funcs)) {
 			v.active = shown
 		}
 	}
 	return v
+}
+
+var (
+	setuidSymRe = regexp.MustCompile(`^[ugoa]*[+=][rwxXt]*s`)
+	setuidNumRe = regexp.MustCompile(`^0?[4-7][0-7]{3}$`)
+)
+
+// accessFile says what writing to p gives an intruder ("" for an ordinary
+// file): these are the files that decide who may log in and who is root.
+func accessFile(p string) string {
+	if !strings.HasPrefix(p, "/") {
+		return ""
+	}
+	p = path.Clean(p)
+	switch b := path.Base(p); {
+	case b == "authorized_keys" || b == "authorized_keys2":
+		return "adds a login key for SSH (it writes to " + p + ")"
+	case p == "/etc/sudoers" || strings.HasPrefix(p, "/etc/sudoers.d/"):
+		return "changes who may become root (it writes to " + p + ")"
+	case p == "/etc/passwd" || p == "/etc/shadow":
+		return "changes the login accounts directly (it writes to " + p + ")"
+	case p == "/etc/ld.so.preload":
+		return "forces a library into every program (it writes to " + p + ")"
+	}
+	return ""
+}
+
+// backdoor says whether one command does what intruders put in a hook to
+// keep access: it writes a login key, a sudo rule or an account, makes a
+// program set-user-ID, or gives an account root's user number. No hook has
+// a reason to do any of these at every login or package installation.
+func backdoor(c simple, argv []string, expand func(string) string) string {
+	for _, w := range c.writes {
+		if why := accessFile(expand(w.target)); why != "" {
+			return why
+		}
+	}
+	if len(argv) < 2 {
+		return ""
+	}
+	args := argv[1:]
+	switch path.Base(argv[0]) {
+	case "tee":
+		for _, a := range nonOptions(args) {
+			if why := accessFile(a); why != "" {
+				return why
+			}
+		}
+	case "chmod":
+		for _, a := range args {
+			if strings.HasPrefix(a, "-") {
+				continue
+			}
+			// The first argument that is not an option is the mode.
+			if setuidNumRe.MatchString(a) || setuidSymRe.MatchString(a) && !strings.HasPrefix(a, "g") && !strings.HasPrefix(a, "o") {
+				return "makes a program run with its owner's rights for every user (set-user-ID, the usual way to keep a hidden root shell)"
+			}
+			break
+		}
+	case "useradd", "usermod", "adduser":
+		for i, a := range args {
+			if (a == "-u" || a == "--uid" || strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && strings.HasSuffix(a, "u")) && i+1 < len(args) && args[i+1] == "0" || a == "--uid=0" || a == "-u0" {
+				return "creates or changes an account so that it has root's user number (0)"
+			}
+		}
+	}
+	return ""
 }
 
 func contains(list []string, s string) bool {
@@ -338,6 +438,9 @@ func locationWord(p string) string {
 // follow reads a script a hook runs (when no package installed it, or it
 // was changed) and returns why it is suspicious, or "".
 func (a *analyzer) follow(p string, depth int) string {
+	if len(p) > maxPath {
+		return ""
+	}
 	st, err := a.ctx.Root.Stat(p)
 	if err != nil || !st.Mode().IsRegular() || st.Size() > maxFollow {
 		return ""
@@ -474,17 +577,43 @@ func (a *analyzer) programOK(prog string) bool {
 	if builtins[prog] {
 		return true
 	}
-	for _, d := range stdBin {
-		p := path.Join(d, prog)
-		if _, err := a.ctx.Root.Stat(p); err == nil {
-			return a.isPackaged(p)
-		}
+	if p := a.lookPath(prog); p != "" {
+		return a.isPackaged(p)
 	}
 	// Not installed: the command fails, nothing runs.
 	return true
 }
 
+// lookPath returns the file a bare program name stands for in the
+// standard program directories, "" when there is none.
+func (a *analyzer) lookPath(name string) string {
+	if p, ok := a.found[name]; ok {
+		return p
+	}
+	p := ""
+	if len(name) <= 255 {
+		for _, d := range stdBin {
+			c := path.Join(d, name)
+			if _, err := a.ctx.Root.Stat(c); err == nil {
+				p = c
+				break
+			}
+		}
+	}
+	if len(a.found) < 50000 {
+		a.found[name] = p
+	}
+	return p
+}
+
+// maxPath is the longest path the kernel accepts. Longer ones name no
+// file, and are not looked up: resolving a path costs a call per part.
+const maxPath = 4096
+
 func (a *analyzer) isPackaged(p string) bool {
+	if len(p) > maxPath {
+		return false
+	}
 	if v, ok := a.packaged[p]; ok {
 		return v
 	}
@@ -513,6 +642,15 @@ func (a *analyzer) harmless(c simple, argv, assigns []string, funcs map[string]b
 	if !writesOK(c) {
 		return false
 	}
+	// A word that still holds a command substitution was written in single
+	// quotes. Printing it is harmless, but bash runs it when the word is
+	// used as a number or a variable name (let, [[ -eq ]], printf -v, read,
+	// unset), also later through the variable it is assigned to.
+	for _, as := range assigns {
+		if literalSubst(as) {
+			return false
+		}
+	}
 	if len(argv) == 0 {
 		return true // assignments or a bare redirection
 	}
@@ -521,14 +659,103 @@ func (a *analyzer) harmless(c simple, argv, assigns []string, funcs map[string]b
 		return false
 	}
 	base := path.Base(prog)
-	if !strings.Contains(prog, "/") && funcs[prog] {
-		return true // a function defined in the same text, judged there
+	if !printers[base] || len(argv) > 1 && argv[1] == "-v" {
+		for _, w := range argv[1:] {
+			if literalSubst(w) {
+				return false
+			}
+		}
+	}
+	for _, w := range argv[1:] {
+		if promptExpandRe.MatchString(w) {
+			return false // "${x@P}" runs the commands held in x
+		}
+	}
+	if !strings.Contains(prog, "/") && funcs[prog] && !a.inPath(prog) {
+		// A function defined in the same text, judged there. When a
+		// program of the same name exists the name proves nothing: the
+		// definition may sit in a branch that is never run, or be removed
+		// again with "unset -f".
+		return true
+	}
+	if base == "modprobe" && !a.moduleRule {
+		return false
 	}
 	rule, ok := harmlessProgs[base]
 	if !ok || !a.programOK(prog) {
 		return false
 	}
 	return rule == nil || rule(a, argv[1:])
+}
+
+// printers only write their arguments out.
+var printers = map[string]bool{"echo": true, "printf": true, "figlet": true, "toilet": true, "cowsay": true, "cowthink": true, "logger": true}
+
+var (
+	literalSubstRe = regexp.MustCompile("`|\\$\\([^)]")
+	promptExpandRe = regexp.MustCompile(`\$\{[^}]*@[A-Za-z]\}`)
+)
+
+// literalSubst reports whether a word holds the text of a command
+// substitution (one the shell did not run when it read the word).
+func literalSubst(w string) bool { return literalSubstRe.MatchString(w) }
+
+// inPath reports whether a program of this name exists in the standard
+// program directories.
+func (a *analyzer) inPath(name string) bool { return a.lookPath(name) != "" }
+
+// optionsOK accepts a command whose options all start with one of the
+// given prefixes, and whose arguments name no sensitive file.
+func optionsOK(prefixes ...string) func(*analyzer, []string) bool {
+	return func(a *analyzer, args []string) bool {
+		for _, arg := range args {
+			if !strings.HasPrefix(arg, "-") || arg == "-" {
+				continue
+			}
+			ok := false
+			for _, p := range prefixes {
+				if strings.HasPrefix(arg, p) {
+					ok = true
+				}
+			}
+			if !ok {
+				return false
+			}
+		}
+		return plainArgs(a, args)
+	}
+}
+
+// sortOK accepts sort without the options that write a file (-o), run a
+// program (--compress-program) or choose a work directory (-T).
+func sortOK(a *analyzer, args []string) bool {
+	for _, arg := range args {
+		switch {
+		case !strings.HasPrefix(arg, "-") || arg == "-":
+		case strings.HasPrefix(arg, "--"):
+			name, _, _ := strings.Cut(arg, "=")
+			switch name {
+			case "--reverse", "--numeric-sort", "--unique", "--human-numeric-sort", "--version-sort", "--key", "--field-separator", "--ignore-case", "--general-numeric-sort", "--month-sort", "--random-sort", "--stable", "--ignore-leading-blanks":
+			default:
+				return false
+			}
+		case strings.HasPrefix(arg, "-k") || strings.HasPrefix(arg, "-t"):
+		case strings.ContainsAny(arg[1:], "oTS") || strings.ContainsAny(arg, "=/"):
+			return false
+		}
+	}
+	return plainArgs(a, args)
+}
+
+// uniqOK accepts uniq with at most one file: a second one is written.
+func uniqOK(a *analyzer, args []string) bool {
+	files := 0
+	for _, arg := range nonOptions(args) {
+		if !isDigits(arg) {
+			files++
+		}
+	}
+	return files <= 1 && plainArgs(a, args)
 }
 
 // writesOK reports whether every redirection of a command is harmless.
@@ -746,7 +973,12 @@ func sedScriptOK(s string) bool {
 
 func awkOK(a *analyzer, args []string) bool {
 	for _, arg := range args {
-		if strings.Contains(arg, "system") || strings.ContainsAny(arg, "|>") || strings.Contains(arg, "getline") || arg == "-f" || strings.HasPrefix(arg, "--") {
+		if strings.Contains(arg, "system") || strings.ContainsAny(arg, "|>") || strings.Contains(arg, "getline") {
+			return false
+		}
+		// Only a field separator and variables: -f, -i, -l and -e load
+		// program text or extensions from files.
+		if strings.HasPrefix(arg, "-") && arg != "-" && !strings.HasPrefix(arg, "-F") && !strings.HasPrefix(arg, "-v") {
 			return false
 		}
 	}
@@ -834,6 +1066,9 @@ func sourceOK(a *analyzer, args []string) bool {
 	if !a.ctx.Pkg.Known() {
 		return p == "/etc/os-release" || p == "/usr/lib/os-release" || p == "/etc/lsb-release" || p == "/lib/lsb/init-functions"
 	}
+	if len(p) > maxPath {
+		return false
+	}
 	if _, err := a.ctx.Root.Stat(p); err != nil {
 		return true // missing: nothing is run
 	}
@@ -867,12 +1102,12 @@ var harmlessProgs = map[string]func(*analyzer, []string) bool{
 	"hostname": onlyOptions, "date": noOption("-s", "--set"),
 	"cat": plainArgs, "head": plainArgs, "tail": plainArgs, "grep": plainArgs, "egrep": plainArgs, "fgrep": plainArgs,
 	"wc": plainArgs, "cut": plainArgs, "ls": plainArgs, "stat": plainArgs, "readlink": plainArgs, "realpath": plainArgs,
-	"sort": noOption("-o", "--output"), "uniq": plainArgs, "sed": sedOK, "awk": awkOK, "gawk": awkOK, "mawk": awkOK,
+	"sort": sortOK, "uniq": uniqOK, "sed": sedOK, "awk": awkOK, "gawk": awkOK, "mawk": awkOK,
 	// the shell itself
 	"test": nil, "[": nil, "[[": nil, "true": nil, "false": nil, ":": nil, "exit": nil, "return": nil,
 	"read": nil, "shift": nil, "unset": nil, "set": nil, "shopt": nil, "break": nil, "continue": nil,
 	"sleep": nil, "wait": nil, "cd": nil, "type": nil, "hash": nil, "umask": nil, "let": nil,
-	"for": nil, "case": nil, "select": nil, "function": nil, "logger": nil,
+	"for": nil, "case": nil, "select": nil, "function": nil, "logger": optionsOK("-t", "-p", "-i", "-s", "--tag", "--priority", "--id", "--stderr", "--"),
 	"local": exportOK, "export": exportOK, "readonly": exportOK, "declare": exportOK, "typeset": exportOK,
 	"command": commandOK, ".": sourceOK, "source": sourceOK,
 	// telling a service that its files changed

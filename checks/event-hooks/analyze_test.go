@@ -78,7 +78,7 @@ func TestShellVerdicts(t *testing.T) {
 		{"cat /etc/shadow", active},
 		{"echo x > /etc/cron.d/x", active},
 		{"echo x > /var/log/wtmp", active},
-		{"chmod 4755 /var/log/x", active},
+		{"chmod 4755 /var/log/x", bad},
 		{"chmod 755 /usr/local/bin/x", active},
 		{"ip route add 10.8.0.0/24 via 10.0.0.1", active},
 		{"/usr/bin/etckeeper pre-install", active},
@@ -135,6 +135,7 @@ func TestShellVerdicts(t *testing.T) {
 		{"cat /tmp/banner.txt", harmless},
 	}
 	for _, c := range cases {
+		a.moduleRule = strings.Contains(c.text, "--ignore-install")
 		v := a.shell(c.text, 0)
 		got := harmless
 		switch {

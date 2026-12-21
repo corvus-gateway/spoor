@@ -65,7 +65,7 @@ func (a *analyzer) program(text string) verdict {
 		if why := a.follow(p, 0); why != "" {
 			v.bad, v.badLine = "runs "+p+", which "+why, text
 		}
-		v.active = text
+		v.active, v.foreign = text, text
 	}
 	return v
 }
@@ -225,7 +225,7 @@ func (r *run) aptCommands(b []byte, depth int) []command {
 			}
 			files := []string{p}
 			if st, err := r.ctx.Root.Stat(p); err == nil && st.IsDir() {
-				files = r.list(p, 0, "")
+				files = r.list(p, 0, "", skipRunParts)
 			}
 			for _, f := range files {
 				if depth >= 2 || !r.claim(f) {
@@ -249,7 +249,7 @@ func (r *run) aptCommands(b []byte, depth int) []command {
 
 func (r *run) apt() {
 	files := []string{"/etc/apt/apt.conf"}
-	for _, p := range r.list("/etc/apt/apt.conf.d", 0, "") {
+	for _, p := range r.list("/etc/apt/apt.conf.d", 0, "", skipRunParts) {
 		if aptFileName(path.Base(p)) {
 			files = append(files, p)
 		}
@@ -319,7 +319,7 @@ func (r *run) dnf() {
 		}
 	}
 	for _, d := range dirs {
-		for _, p := range r.list(d, 0, ".py") {
+		for _, p := range r.list(d, 0, ".py", nil) {
 			r.scriptFile(p, kindDnfPlugin)
 		}
 	}
@@ -334,7 +334,7 @@ func (r *run) dnf() {
 		{"/etc/dnf/libdnf5-plugins/actions.d", ".actions", 5},
 	}
 	for _, a := range actions {
-		for _, p := range r.list(a.dir, 0, a.suffix) {
+		for _, p := range r.list(a.dir, 0, a.suffix, nil) {
 			h, ok := r.read(p, kindDnfAction)
 			if !ok {
 				continue
@@ -409,7 +409,7 @@ func (r *run) logrotate() {
 		}
 	}
 	for _, d := range dirs {
-		files = append(files, r.list(d, 0, "")...)
+		files = append(files, r.list(d, 0, "", skipLogrotate)...)
 	}
 	for _, p := range files {
 		h, ok := r.read(p, kindLogrotate)
@@ -431,7 +431,7 @@ var noop = map[string]bool{"/bin/true": true, "/bin/false": true, "/usr/bin/true
 
 func (r *run) modprobe() {
 	for _, d := range modprobeDirs {
-		for _, p := range r.list(d, 0, ".conf") {
+		for _, p := range r.list(d, 0, ".conf", nil) {
 			h, ok := r.read(p, kindModprobe)
 			if !ok {
 				continue
@@ -448,7 +448,9 @@ func (r *run) modprobe() {
 				}
 				cmds = append(cmds, command{label: f[0] + " " + f[1], text: text})
 			}
+			r.an.moduleRule = true
 			r.settings(h, cmds)
+			r.an.moduleRule = false
 		}
 	}
 }
@@ -532,7 +534,7 @@ func (r *run) inetd() {
 		parse func([]byte) []service
 	}
 	srcs := []src{{"/etc/inetd.conf", parseInetd}, {"/etc/xinetd.conf", parseXinetd}}
-	for _, p := range r.list("/etc/xinetd.d", 0, "") {
+	for _, p := range r.list("/etc/xinetd.d", 0, "", skipXinetd) {
 		srcs = append(srcs, src{p, parseXinetd})
 	}
 	for _, s := range srcs {
@@ -585,12 +587,19 @@ func serviceNames(svcs []service) string {
 
 // --- /etc/network/interfaces --------------------------------------------------
 
-var ifaceCmdRe = regexp.MustCompile(`^(pre-up|up|post-up|pre-down|down|post-down)\s+(.+)$`)
+var (
+	ifaceCmdRe    = regexp.MustCompile(`^(pre-up|up|post-up|pre-down|down|post-down)\s+(.+)$`)
+	ifaceSourceRe = regexp.MustCompile(`^(source|source-directory)\s+(\S+)`)
+)
+
+// maxIfaceFiles caps the files read by following "source" lines.
+const maxIfaceFiles = 200
 
 func (r *run) interfaces() {
 	files := []string{"/etc/network/interfaces"}
-	files = append(files, r.list("/etc/network/interfaces.d", 0, "")...)
-	for _, p := range files {
+	files = append(files, r.list("/etc/network/interfaces.d", 0, "", nil)...)
+	for i := 0; i < len(files) && i < maxIfaceFiles; i++ {
+		p := files[i]
 		h, ok := r.read(p, kindInterfaces)
 		if !ok {
 			continue
@@ -599,6 +608,26 @@ func (r *run) interfaces() {
 		for _, l := range systemdunits.ScriptLines(h.data) {
 			if m := ifaceCmdRe.FindStringSubmatch(l); m != nil {
 				cmds = append(cmds, command{label: m[1], text: m[2]})
+				continue
+			}
+			// "source" reads more files, wherever they are.
+			m := ifaceSourceRe.FindStringSubmatch(l)
+			if m == nil || len(files) >= maxIfaceFiles {
+				continue
+			}
+			t := m[2]
+			if !strings.HasPrefix(t, "/") {
+				t = path.Join("/etc/network", t)
+			}
+			if m[1] == "source-directory" {
+				files = append(files, r.list(path.Clean(t), 0, "", skipRunParts)...)
+				continue
+			}
+			ms, _ := r.ctx.Root.Glob(t)
+			for _, f := range ms {
+				if st, err := r.ctx.Root.Stat(f); err == nil && st.Mode().IsRegular() && len(files) < maxIfaceFiles {
+					files = append(files, f)
+				}
 			}
 		}
 		r.settings(h, cmds)

@@ -32,8 +32,11 @@ type shParser struct {
 	cmds  []simple
 	funcs map[string]bool
 	// pending here-documents, read after the next newline.
-	heredocs []heredoc
+	heredocs []*heredoc
 	depth    int
+	// noArithEnd is set once a search for "))" failed: the position only
+	// moves forward, so every later search fails too.
+	noArithEnd bool
 }
 
 type heredoc struct {
@@ -62,13 +65,18 @@ func parseShell(text string) ([]simple, map[string]bool) {
 
 // state of the command being read by one call of list.
 type cmdState struct {
-	cur      simple
-	word     strings.Builder
-	inWord   bool
+	cur    simple
+	word   strings.Builder
+	inWord bool
+	quoted bool // the word being read has a quoted or escaped part
+	// lead counts the control words the command starts with. It is kept
+	// as the words arrive, so that a long command is not scanned again
+	// for every word.
+	lead     int
 	redir    int // 0 none, 1 next word is a write target, 2 append target, 3 a read target
 	caseNest int
 	pattern  bool // at a case pattern
-	pendDocs []int
+	pendDocs []*heredoc
 }
 
 // list reads commands until an unmatched terminator (')' or '`') or the
@@ -82,15 +90,26 @@ func (p *shParser) list(term byte) {
 			return
 		}
 		w := st.word.String()
+		quoted := st.quoted
 		st.word.Reset()
-		st.inWord = false
+		st.inWord, st.quoted = false, false
+		if quoted && st.redir == 0 && shellKeywords[w] && st.lead == len(st.cur.argv) {
+			// A quoted keyword ('case', "function") is an ordinary word to
+			// the shell, so the text around it does not have the structure
+			// this parser would read into it.
+			st.cur.opaque = true
+			w = "'" + w + "'"
+		}
 		switch st.redir {
 		case 1, 2:
 			st.cur.writes = append(st.cur.writes, redirect{target: w, append: st.redir == 2})
 		case 3:
 		default:
+			if st.lead == len(st.cur.argv) && controlWords[w] {
+				st.lead++
+			}
 			st.cur.argv = append(st.cur.argv, w)
-			if rest, _ := strip(st.cur.argv); len(rest) >= 2 && w == "in" && rest[0] == "case" {
+			if rest := st.cur.argv[st.lead:]; len(rest) == 3 && w == "in" && rest[0] == "case" {
 				st.caseNest++
 				st.pattern = true
 			}
@@ -106,11 +125,12 @@ func (p *shParser) list(term byte) {
 			}
 			p.cmds = append(p.cmds, st.cur)
 			for _, d := range st.pendDocs {
-				p.heredocs[d].cmd = len(p.cmds) - 1
+				d.cmd = len(p.cmds) - 1
 			}
 		}
 		st.pendDocs = nil
 		st.cur = simple{}
+		st.lead = 0
 	}
 	if p.depth > maxShellDepth {
 		// Give up on the nesting: record an opaque command and skip.
@@ -133,7 +153,7 @@ func (p *shParser) list(term byte) {
 			if p.i+1 < len(p.s) {
 				st.word.WriteByte(p.s[p.i+1])
 			}
-			st.inWord = true
+			st.inWord, st.quoted = true, true
 			p.i += 2
 		case c == '\'':
 			j := strings.IndexByte(p.s[p.i+1:], '\'')
@@ -144,11 +164,16 @@ func (p *shParser) list(term byte) {
 				st.word.WriteString(p.s[p.i+1 : p.i+1+j])
 				p.i += j + 2
 			}
-			st.inWord = true
+			st.inWord, st.quoted = true, true
 		case c == '"':
 			p.i++
-			st.inWord = true
+			st.inWord, st.quoted = true, true
 			p.dquote(&st.word)
+		case c == '$' && p.i+1 < len(p.s) && p.s[p.i+1] == '{':
+			st.inWord = true
+			p.i += 2
+			st.word.WriteString("${")
+			p.param(&st.word)
 		case c == '$' && p.i+1 < len(p.s) && p.s[p.i+1] == '(':
 			st.inWord = true
 			if p.i+2 < len(p.s) && p.s[p.i+2] == '(' {
@@ -184,7 +209,7 @@ func (p *shParser) list(term byte) {
 		case c == '$' && p.i+1 < len(p.s) && p.s[p.i+1] == '\'':
 			// $'...' (ANSI-C quoting): a backslash escapes the next
 			// character, also a quote.
-			st.inWord = true
+			st.inWord, st.quoted = true, true
 			for p.i += 2; p.i < len(p.s) && p.s[p.i] != '\''; p.i++ {
 				if p.s[p.i] == '\\' && p.i+1 < len(p.s) {
 					p.i++
@@ -206,6 +231,7 @@ func (p *shParser) list(term byte) {
 			if n := len(st.cur.argv); j < len(p.s) && p.s[j] == ')' && (n == 1 || n == 2 && st.cur.argv[0] == "function") && len(st.cur.writes) == 0 {
 				p.funcs[st.cur.argv[n-1]] = true
 				st.cur = simple{}
+				st.lead = 0
 				p.i = j + 1
 				continue
 			}
@@ -258,7 +284,7 @@ func (p *shParser) list(term byte) {
 			st.inWord = true
 			p.i++
 			// "esac" closes a case statement.
-			if st.caseNest > 0 && st.word.String() == "esac" && len(st.cur.argv) == 0 && p.wordEnds() {
+			if st.caseNest > 0 && !st.quoted && st.word.String() == "esac" && len(st.cur.argv) == 0 && p.wordEnds() {
 				st.caseNest--
 				st.word.Reset()
 				st.inWord = false
@@ -271,8 +297,7 @@ func (p *shParser) list(term byte) {
 // commandStart reports whether no word of the current command has been
 // read yet (control words such as "if" and "while" aside).
 func (p *shParser) commandStart(st *cmdState) bool {
-	rest, assigns := strip(st.cur.argv)
-	return len(rest) == 0 && len(assigns) == 0
+	return st.lead == len(st.cur.argv)
 }
 
 // arithRe matches what is plainly arithmetic: an assignment or increment
@@ -293,8 +318,12 @@ var arithPathRe = regexp.MustCompile(`/\s*[A-Za-z._~]|[.~]/`)
 // the text is plainly arithmetic it is read as commands, on its own, so
 // that a "<<" in it cannot swallow the lines that follow.
 func (p *shParser) arith(command bool) bool {
+	if p.noArithEnd {
+		return false
+	}
 	j := strings.Index(p.s[p.i:], "))")
 	if j < 0 {
+		p.noArithEnd = true
 		return false
 	}
 	text := p.s[p.i+2 : p.i+j]
@@ -370,8 +399,24 @@ func (p *shParser) skipPattern(st *cmdState) {
 				p.i += j + 1
 			}
 		case '"':
-			if j := strings.IndexByte(p.s[p.i+1:], '"'); j >= 0 {
-				p.i += j + 1
+			// Substitutions in a quoted pattern are run by the shell.
+			var w strings.Builder
+			p.i++
+			p.dquote(&w)
+			continue
+		case '`':
+			p.i++
+			p.list('`')
+		case '$':
+			var w strings.Builder
+			if p.i+1 < len(p.s) && p.s[p.i+1] == '(' {
+				// "$(cmd)" in a pattern is run when the pattern is tried.
+				p.i += 2
+				p.list(')')
+			} else if p.i+1 < len(p.s) && p.s[p.i+1] == '{' {
+				p.i += 2
+				p.param(&w)
+				continue
 			}
 		}
 		p.i++
@@ -393,6 +438,10 @@ func (p *shParser) dquote(w *strings.Builder) {
 				w.WriteByte(p.s[p.i+1])
 			}
 			p.i += 2
+		case c == '$' && p.i+1 < len(p.s) && p.s[p.i+1] == '{':
+			p.i += 2
+			w.WriteString("${")
+			p.param(w)
 		case c == '$' && p.i+1 < len(p.s) && p.s[p.i+1] == '(':
 			if p.i+2 < len(p.s) && p.s[p.i+2] == '(' {
 				p.i++
@@ -416,6 +465,104 @@ func (p *shParser) dquote(w *strings.Builder) {
 			p.i++
 		}
 	}
+}
+
+// param reads a parameter expansion "${...}" (the "${" already consumed)
+// up to its closing brace. Operators such as "<<" and "#" are plain text
+// inside it; command substitutions in it are read as commands.
+func (p *shParser) param(w *strings.Builder) {
+	p.depth++
+	defer func() { p.depth-- }()
+	if p.depth > maxShellDepth {
+		p.cmds = append(p.cmds, simple{opaque: true})
+		p.i = len(p.s)
+		return
+	}
+	for p.i < len(p.s) {
+		c := p.s[p.i]
+		switch {
+		case c == '}':
+			w.WriteByte(c)
+			p.i++
+			return
+		case c == '\\' && p.i+1 < len(p.s):
+			w.WriteByte(p.s[p.i+1])
+			p.i += 2
+		case c == '\'':
+			j := strings.IndexByte(p.s[p.i+1:], '\'')
+			if j < 0 {
+				w.WriteString(p.s[p.i+1:])
+				p.i = len(p.s)
+			} else {
+				w.WriteString(p.s[p.i+1 : p.i+1+j])
+				p.i += j + 2
+			}
+		case c == '"':
+			p.i++
+			p.dquote(w)
+		case c == '$' && p.i+1 < len(p.s) && p.s[p.i+1] == '{':
+			p.i += 2
+			w.WriteString("${")
+			p.param(w)
+		case c == '$' && p.i+1 < len(p.s) && p.s[p.i+1] == '(':
+			if p.i+2 < len(p.s) && p.s[p.i+2] == '(' {
+				p.i++
+				if p.arith(false) {
+					w.WriteString("0")
+					continue
+				}
+				p.i--
+			}
+			p.i += 2
+			p.list(')')
+			p.i++
+			w.WriteString(substMark)
+		case c == '`':
+			p.i++
+			p.list('`')
+			p.i++
+			w.WriteString(substMark)
+		default:
+			w.WriteByte(c)
+			p.i++
+		}
+	}
+}
+
+// word reads one shell word made of plain text and quoted parts (as a
+// here-document delimiter is) and returns it without its quotes.
+func (p *shParser) word() (text string, quoted bool) {
+	var w strings.Builder
+	for p.i < len(p.s) {
+		c := p.s[p.i]
+		switch {
+		case strings.IndexByte(" \t\r\n;&|<>()", c) >= 0:
+			return w.String(), quoted
+		case c == '\\':
+			quoted = true
+			if p.i+1 < len(p.s) {
+				w.WriteByte(p.s[p.i+1])
+			}
+			p.i += 2
+		case c == '\'' || c == '"':
+			quoted = true
+			j := strings.IndexByte(p.s[p.i+1:], c)
+			if j < 0 {
+				w.WriteString(p.s[p.i+1:])
+				p.i = len(p.s)
+			} else {
+				w.WriteString(p.s[p.i+1 : p.i+1+j])
+				p.i += j + 2
+			}
+		default:
+			w.WriteByte(c)
+			p.i++
+		}
+	}
+	if p.i > len(p.s) {
+		p.i = len(p.s)
+	}
+	return w.String(), quoted
 }
 
 // redirect reads a redirection operator at the current position.
@@ -443,7 +590,7 @@ func (p *shParser) redirect(st *cmdState, endWord func()) {
 			st.redir = 3
 		case strings.HasPrefix(p.s[p.i:], "<<"):
 			p.i += 2
-			d := heredoc{cmd: -1}
+			d := &heredoc{cmd: -1}
 			if p.i < len(p.s) && p.s[p.i] == '-' {
 				d.strip = true
 				p.i++
@@ -451,15 +598,10 @@ func (p *shParser) redirect(st *cmdState, endWord func()) {
 			for p.i < len(p.s) && (p.s[p.i] == ' ' || p.s[p.i] == '\t') {
 				p.i++
 			}
-			start := p.i
-			for p.i < len(p.s) && strings.IndexByte(" \t\r\n;&|<>()", p.s[p.i]) < 0 {
-				p.i++
-			}
-			raw := p.s[start:p.i]
-			d.quoted = strings.ContainsAny(raw, `'"\`)
-			d.delim = strings.NewReplacer(`'`, "", `"`, "", `\`, "").Replace(raw)
+			// The delimiter is a word: quoted parts may hold spaces.
+			d.delim, d.quoted = p.word()
 			p.heredocs = append(p.heredocs, d)
-			st.pendDocs = append(st.pendDocs, len(p.heredocs)-1)
+			st.pendDocs = append(st.pendDocs, d)
 		default:
 			p.i++
 			if p.i < len(p.s) && p.s[p.i] == '&' {
@@ -532,6 +674,10 @@ func (p *shParser) readHeredocs() {
 		if strings.ContainsAny(text, "\"'") || p.depth >= maxShellDepth {
 			if d.cmd >= 0 && d.cmd < len(p.cmds) {
 				p.cmds[d.cmd].opaque = true
+			} else {
+				// Its command is not complete yet (the line ended inside
+				// a substitution).
+				p.cmds = append(p.cmds, simple{opaque: true})
 			}
 			continue
 		}
@@ -558,6 +704,11 @@ func isDigits(s string) bool {
 // them.
 var controlWords = map[string]bool{"if": true, "then": true, "else": true, "elif": true, "fi": true, "do": true, "done": true, "while": true, "until": true, "!": true, "{": true, "}": true, "time": true, "esac": true}
 
+// shellKeywords are the words that give shell text its structure when
+// they are written without quotes.
+var shellKeywords = map[string]bool{"case": true, "in": true, "esac": true, "function": true, "for": true, "select": true, "[[": true,
+	"if": true, "then": true, "else": true, "elif": true, "fi": true, "do": true, "done": true, "while": true, "until": true, "!": true, "{": true, "}": true, "time": true}
+
 // strip removes leading control words and VAR=value assignments from a
 // command. It returns the remaining words and the assignments.
 func strip(argv []string) (rest []string, assigns []string) {
@@ -566,6 +717,11 @@ func strip(argv []string) (rest []string, assigns []string) {
 		w := argv[i]
 		if controlWords[w] {
 			i++
+			continue
+		}
+		if w == "function" && len(assigns) == 0 && i+1 < len(argv) {
+			// "function name { command": the command follows the name.
+			i += 2
 			continue
 		}
 		if isAssignment(w) {

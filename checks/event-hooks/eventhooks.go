@@ -83,26 +83,69 @@ type kind struct {
 	// written by the installer or the administrator), so "not from a
 	// package" says nothing about them.
 	adminFile bool
-	attack    []string
+	// skip says which file names the program that runs these hooks
+	// ignores (nil: hidden names only).
+	skip   nameFilter
+	attack []string
 }
+
+// nameFilter reports whether a file name is ignored by the program that
+// reads a hook directory. Only names that program really ignores may be
+// left out: "99-x.bak" is not run from /etc/update-motd.d, but it is run
+// from a NetworkManager dispatcher directory.
+type nameFilter func(name string) bool
+
+func hasAnySuffix(n string, suffixes ...string) bool {
+	for _, s := range suffixes {
+		if strings.HasSuffix(n, s) {
+			return true
+		}
+	}
+	return false
+}
+
+func skipHidden(n string) bool { return strings.HasPrefix(n, ".") }
+
+// skipRunParts: run-parts (and APT) take no hidden names and no package
+// manager or editor leftovers.
+func skipRunParts(n string) bool { return skipHidden(n) || backupName(n) }
+
+// skipNM is NetworkManager's own list.
+func skipNM(n string) bool {
+	return skipHidden(n) || hasAnySuffix(n, "~", ".rpmsave", ".rpmorig", ".rpmnew", ".swp")
+}
+
+// skipSystemd is systemd's list of hidden and backup files.
+func skipSystemd(n string) bool {
+	return skipHidden(n) || hasAnySuffix(n, "~", ".rpmnew", ".rpmsave", ".rpmorig", ".dpkg-old", ".dpkg-new", ".dpkg-tmp", ".dpkg-dist", ".dpkg-bak", ".dpkg-backup", ".dpkg-remove", ".ucf-new", ".ucf-old", ".ucf-dist", ".swp")
+}
+
+// skipLogrotate is logrotate's default "tabooext" list. Hidden files are
+// read.
+func skipLogrotate(n string) bool {
+	return hasAnySuffix(n, ",v", ".bak", ".cfsaved", ".disabled", ".dpkg-bak", ".dpkg-del", ".dpkg-dist", ".dpkg-new", ".dpkg-old", ".dpkg-tmp", ".rpmnew", ".rpmorig", ".rpmsave", ".swp", ".ucf-dist", ".ucf-new", ".ucf-old", "~")
+}
+
+// skipXinetd: xinetd reads no name with a dot in it or a "~" at its end.
+func skipXinetd(n string) bool { return strings.Contains(n, ".") || strings.HasSuffix(n, "~") }
 
 var (
 	kindMotd = &kind{
 		what:   "login message script",
 		when:   "Scripts in /etc/update-motd.d are run as root every time someone logs in (they print the welcome text), so a command hidden in one runs again at every login",
-		benign: "A hand-written welcome banner or system summary.", needExec: true,
+		benign: "A hand-written welcome banner or system summary.", needExec: true, skip: skipRunParts,
 		attack: []string{"T1546", "T1037"},
 	}
 	kindNM = &kind{
 		what:   "network event script",
 		when:   "NetworkManager and networkd-dispatcher run these scripts as root whenever a network connection goes up or down, which also happens at every boot",
-		benign: "A script that sets routes, DNS or firewall rules for a VPN or a second network card.", needExec: true,
+		benign: "A script that sets routes, DNS or firewall rules for a VPN or a second network card.", needExec: true, skip: skipNM,
 		attack: []string{"T1546"},
 	}
 	kindIfupdown = &kind{
 		what:   "network interface script",
 		when:   "ifupdown runs these scripts as root whenever a network interface is brought up or down, which also happens at every boot",
-		benign: "A script that sets routes or firewall rules for an interface.", needExec: true,
+		benign: "A script that sets routes or firewall rules for an interface.", needExec: true, skip: skipRunParts,
 		attack: []string{"T1546"},
 	}
 	kindInterfaces = &kind{
@@ -114,19 +157,19 @@ var (
 	kindDhclient = &kind{
 		what:   "DHCP client hook",
 		when:   "The DHCP client runs these scripts as root every time the server gets or renews its network address, typically several times a day",
-		benign: "A script that updates DNS, time servers or the host name from DHCP.",
+		benign: "A script that updates DNS, time servers or the host name from DHCP.", skip: skipRunParts,
 		attack: []string{"T1546"},
 	}
 	kindPPP = &kind{
 		what:   "dial-up (PPP) connection script",
 		when:   "pppd runs these scripts as root whenever a PPP connection goes up or down",
-		benign: "A script that sets routes or restarts a mail queue for a PPP or VPN link.", needExec: true,
+		benign: "A script that sets routes or restarts a mail queue for a PPP or VPN link.", needExec: true, skip: skipRunParts,
 		attack: []string{"T1546"},
 	}
 	kindSleep = &kind{
 		what:   "suspend and shutdown hook",
 		when:   "systemd runs these programs as root when the machine suspends, resumes or shuts down",
-		benign: "A script that stops a service or unloads a driver around suspend.", needExec: true,
+		benign: "A script that stops a service or unloads a driver around suspend.", needExec: true, skip: skipSystemd,
 		attack: []string{"T1546"},
 	}
 	kindInitramfs = &kind{
@@ -179,6 +222,14 @@ var (
 	}
 )
 
+// kindNetworkd is kindNM for networkd-dispatcher, which runs every file
+// that is not hidden.
+var kindNetworkd = func() *kind { k := *kindNM; k.skip = nil; return &k }()
+
+// kindDracut is kindInitramfs for dracut modules, whose scripts dracut
+// reads into its own shell: they need no execute permission.
+var kindDracut = func() *kind { k := *kindInitramfs; k.needExec = false; return &k }()
+
 // place is a directory (or one file) of hook scripts.
 type place struct {
 	pattern string // directory or file; may be a glob
@@ -191,8 +242,8 @@ var places = []place{
 	{"/etc/update-motd.d", 0, kindMotd, ""},
 	{"/etc/NetworkManager/dispatcher.d", 1, kindNM, ""},
 	{"/usr/lib/NetworkManager/dispatcher.d", 1, kindNM, ""},
-	{"/etc/networkd-dispatcher", 1, kindNM, ""},
-	{"/usr/lib/networkd-dispatcher", 1, kindNM, ""},
+	{"/etc/networkd-dispatcher", 1, kindNetworkd, ""},
+	{"/usr/lib/networkd-dispatcher", 1, kindNetworkd, ""},
 	{"/etc/network/if-pre-up.d", 0, kindIfupdown, ""},
 	{"/etc/network/if-up.d", 0, kindIfupdown, ""},
 	{"/etc/network/if-down.d", 0, kindIfupdown, ""},
@@ -222,7 +273,7 @@ var places = []place{
 	{"/etc/initramfs-tools/scripts", 2, kindInitramfs, ""},
 	{"/usr/share/initramfs-tools/hooks", 0, kindInitramfs, ""},
 	{"/usr/share/initramfs-tools/scripts", 2, kindInitramfs, ""},
-	{"/usr/lib/dracut/modules.d", 1, kindInitramfs, ".sh"},
+	{"/usr/lib/dracut/modules.d", 1, kindDracut, ".sh"},
 	{"/etc/rc.modules", 0, kindBoot, ""},
 	{"/etc/sysconfig/modules", 0, kindBoot, ".modules"},
 	{"/sbin/ifup-local", 0, kindBoot, ""},
@@ -318,9 +369,13 @@ func backupName(n string) bool {
 	return false
 }
 
-// list returns the files in dir (and depth levels below it), skipping
-// hidden names and backup leftovers. Links are followed to regular files.
-func (r *run) list(dir string, depth int, suffix string) []string {
+// list returns the files in dir (and depth levels below it), leaving out
+// the names skip matches (nil: hidden names). Links are followed to
+// regular files.
+func (r *run) list(dir string, depth int, suffix string, skip nameFilter) []string {
+	if skip == nil {
+		skip = skipHidden
+	}
 	ents, err := r.ctx.Root.ReadDir(dir)
 	if err != nil {
 		r.noteErr(dir, err)
@@ -333,7 +388,7 @@ func (r *run) list(dir string, depth int, suffix string) []string {
 			break
 		}
 		n := e.Name()
-		if strings.HasPrefix(n, ".") || backupName(n) {
+		if skip(n) {
 			continue
 		}
 		p := path.Join(dir, n)
@@ -344,7 +399,7 @@ func (r *run) list(dir string, depth int, suffix string) []string {
 		switch {
 		case st.IsDir():
 			if depth > 0 && e.IsDir() { // real directories only: no link loops
-				out = append(out, r.list(p, depth-1, suffix)...)
+				out = append(out, r.list(p, depth-1, suffix, skip)...)
 			}
 		case st.Mode().IsRegular() && strings.HasSuffix(n, suffix):
 			out = append(out, p)
@@ -365,7 +420,7 @@ func (r *run) place(pl place) {
 			continue
 		}
 		if st.IsDir() {
-			for _, f := range r.list(p, pl.depth, pl.suffix) {
+			for _, f := range r.list(p, pl.depth, pl.suffix, pl.kind.skip) {
 				if r.ctx.Err() != nil {
 					return
 				}
@@ -521,7 +576,7 @@ func (r *run) report(h hook) {
 		// and files that are not run, are listed instead.
 		if h.own != systemdunits.OwnNone || k.adminFile || h.notRun != "" {
 			f.Severity = check.Info
-			if len(v.weak) > 0 && h.notRun == "" {
+			if (len(v.weak) > 0 || v.foreign != "" && r.ctx.Pkg.Known()) && h.notRun == "" {
 				f.Severity = check.Review
 			}
 		}
@@ -530,6 +585,10 @@ func (r *run) report(h hook) {
 			f.Title = strings.ToUpper(k.what[:1]) + k.what[1:] + " runs commands: " + p
 		}
 		f.Reason = "It runs commands (for example: " + heur.Truncate(systemdunits.Redact(v.active), 100) + "), and " + unowned + ". " + k.when + ". Check that you know what put it there."
+		if f.Severity == check.Review && v.foreign != "" && (h.own != systemdunits.OwnNone || k.adminFile) {
+			f.Evidence["command"] = systemdunits.Evidence(v.foreign)
+			f.Reason = "It starts a program or script that no installed package provides (" + heur.Truncate(systemdunits.Redact(v.foreign), 100) + "), and " + unowned + ". " + k.when + ". Check that you know the program and who added the line."
+		}
 		if len(v.weak) > 0 {
 			f.Reason = heur.Describe(v.weak) + ". " + f.Reason
 		}

@@ -16,6 +16,7 @@ const (
 	evInvalid      // an attempt named an account that does not exist
 	evAccept       // a login was accepted
 	evSuRoot       // su opened a session for root
+	evSuFail       // su to root was refused (wrong password)
 	evOther        // a line of sshd that needs no counting (it still proves sshd logs here)
 )
 
@@ -261,6 +262,28 @@ func parseSu(msg string) (event, bool) {
 	rest, ok := strings.CutPrefix(msg, "pam_unix(su")
 	if !ok {
 		return event{}, false
+	}
+	// pam_unix(su:auth): authentication failure; logname= uid=33 euid=0 tty= ruser=www-data rhost=  user=root
+	// The fields before ruser= are numbers and device names written by
+	// PAM; ruser is the name of the caller and is not used.
+	if i := strings.Index(rest, ":auth): authentication failure; "); i >= 0 && i <= 2 {
+		rest = rest[i+len(":auth): authentication failure; "):]
+		if !strings.HasSuffix(rest, " user=root") {
+			return event{kind: evOther}, true
+		}
+		for _, f := range strings.Fields(rest) {
+			if v, ok := strings.CutPrefix(f, "uid="); ok {
+				uid, err := strconv.Atoi(v)
+				if err != nil || uid < 0 {
+					break
+				}
+				return event{kind: evSuFail, user: "root", byUID: uid, n: 1}, true
+			}
+			if strings.HasPrefix(f, "ruser=") {
+				break
+			}
+		}
+		return event{kind: evOther}, true
 	}
 	i := strings.Index(rest, ":session): session opened for user ")
 	if i < 0 || i > 2 { // "" or "-l"

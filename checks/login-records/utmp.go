@@ -205,8 +205,8 @@ type zeroRun struct {
 	next     utRecord
 }
 
-// zeroRuns finds runs of all-zero records that follow at least one
-// plausible record. That is what the classic log cleaners leave: they
+// zeroRuns finds runs of all-zero records next to plausible records (after
+// one, or at the start of the file before one). That is what the classic log cleaners leave: they
 // overwrite the records of one user or address with zeros so that who(1)
 // and last(1) skip them, instead of rewriting the file.
 func (f *utFile) zeroRuns(now time.Time) []zeroRun {
@@ -226,7 +226,9 @@ func (f *utFile) zeroRuns(now time.Time) []zeroRun {
 		if !z.atEnd {
 			z.next = f.recs[j]
 		}
-		if (i > 0 || f.skipped > 0) && (z.beforeOK || f.skipped > 0 && i == 0) {
+		// A run at the very start counts when a real record follows it:
+		// the first sessions of the file were blanked.
+		if z.beforeOK || i == 0 && (f.skipped > 0 || !z.atEnd && z.next.plausible(now)) {
 			out = append(out, z)
 		}
 		i = j

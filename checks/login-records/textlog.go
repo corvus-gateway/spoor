@@ -10,6 +10,7 @@ import (
 	"path"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -44,11 +45,55 @@ type logFile struct {
 	est     int64 // uncompressed size (from the gzip trailer for .gz)
 	mtime   time.Time
 	skip    int64 // bytes left out at the start (file larger than the budget)
+	// Age by name: 0 for the current file, N for ".N" (kind 1), and the
+	// date for "-YYYYMMDD" (kind 2).
+	rotKind int
+	rotNum  int
+}
+
+// older reports whether a was written before b. Files of one log are
+// ordered by what logrotate named them, which a copy of the disk keeps
+// (modification times are lost by "cp -r" and by some backups); files
+// that cannot be compared by name are ordered by modification time.
+func (a logFile) older(b logFile) bool {
+	if a.base == b.base && a.current != b.current {
+		return b.current
+	}
+	if a.base == b.base && a.rotKind == b.rotKind && a.rotNum != b.rotNum {
+		if a.rotKind == 1 {
+			return a.rotNum > b.rotNum // auth.log.2 is older than auth.log.1
+		}
+		return a.rotNum < b.rotNum // secure-20261206 is older than secure-20261213
+	}
+	if !a.mtime.Equal(b.mtime) {
+		return a.mtime.Before(b.mtime)
+	}
+	return a.path > b.path
+}
+
+// rotation reads the age out of a rotated file's suffix.
+func rotation(suffix string) (kind, num int) {
+	if suffix == "" {
+		return 0, 0
+	}
+	digits := suffix[1:]
+	if i := strings.IndexByte(digits, '.'); i >= 0 {
+		digits = digits[:i]
+	}
+	n, err := strconv.Atoi(digits)
+	if err != nil || n < 0 {
+		return 3, 0
+	}
+	if suffix[0] == '.' {
+		return 1, n
+	}
+	return 2, n
 }
 
 // textSource is what was found and read of the text logs.
 type textSource struct {
 	files    []logFile // every file found, oldest first
+	chosen   []logFile // the files to read, newest first
 	read     []string  // paths read
 	denied   []string
 	capped   bool
@@ -83,16 +128,13 @@ func findLogs(ctx *check.Context) []logFile {
 				ctx.Note("login-records: more than %d rotated files of %s; the rest were skipped", maxLogFiles, base)
 				break
 			}
-			out = append(out, logFile{path: p, base: base, current: suffix == "", gz: strings.HasSuffix(suffix, ".gz"),
-				size: st.Size(), est: st.Size(), mtime: st.ModTime()})
+			lf := logFile{path: p, base: base, current: suffix == "", gz: strings.HasSuffix(suffix, ".gz"),
+				size: st.Size(), est: st.Size(), mtime: st.ModTime()}
+			lf.rotKind, lf.rotNum = rotation(suffix)
+			out = append(out, lf)
 		}
 	}
-	sort.SliceStable(out, func(i, j int) bool {
-		if !out[i].mtime.Equal(out[j].mtime) {
-			return out[i].mtime.Before(out[j].mtime)
-		}
-		return out[i].path > out[j].path // auth.log.2 is older than auth.log.1
-	})
+	sort.SliceStable(out, func(i, j int) bool { return out[i].older(out[j]) })
 	return out
 }
 
@@ -119,9 +161,16 @@ func gzipSize(ctx *check.Context, lf logFile) int64 {
 // readText reads the newest text logs within budget and calls emit for
 // every understood line, in time order.
 func readText(ctx *check.Context, budget int64, loc *time.Location, emit func(event)) *textSource {
+	src := planText(ctx, budget)
+	src.readAll(ctx, loc, emit)
+	return src
+}
+
+// planText finds the text logs and chooses the newest of them within
+// budget, without reading any line yet.
+func planText(ctx *check.Context, budget int64) *textSource {
 	src := &textSource{files: findLogs(ctx)}
 	// Choose from the newest file backwards until the budget is used.
-	var chosen []logFile
 	left := budget
 	for i := len(src.files) - 1; i >= 0; i-- {
 		lf := src.files[i]
@@ -144,14 +193,69 @@ func readText(ctx *check.Context, budget int64, loc *time.Location, emit func(ev
 			lf.est = left
 		}
 		left -= lf.est
-		chosen = append(chosen, lf)
+		src.chosen = append(src.chosen, lf)
 		if lf.skip > 0 {
 			break
 		}
 	}
+	return src
+}
+
+// firstStamp returns the time of the first line that will be read: where
+// the text logs begin. Zero when no line with a time is found near the
+// start of the oldest chosen file.
+func (src *textSource) firstStamp(ctx *check.Context, loc *time.Location) time.Time {
+	if len(src.chosen) == 0 || ctx.Root == nil {
+		return time.Time{}
+	}
+	lf := src.chosen[len(src.chosen)-1]
+	f, err := ctx.Root.Open(lf.path)
+	if err != nil {
+		return time.Time{}
+	}
+	defer f.Close()
+	var r io.Reader = f
+	if lf.skip > 0 {
+		if _, err := f.Seek(lf.skip, io.SeekStart); err != nil {
+			return time.Time{}
+		}
+	}
+	if lf.gz {
+		zr, err := gzip.NewReader(bufio.NewReaderSize(f, 64<<10))
+		if err != nil {
+			return time.Time{}
+		}
+		defer zr.Close()
+		r = zr
+	}
+	br := bufio.NewReaderSize(io.LimitReader(r, 1<<20), 64<<10)
+	for i := 0; i < 2000; i++ {
+		line, tooLong, err := readLine(br)
+		if len(line) > 0 && !tooLong && (i > 0 || lf.skip == 0) {
+			if st, _, _, ok := splitLine(string(line)); ok {
+				t := st.resolve(lf.mtime, loc)
+				if !st.zoned {
+					// The zone of a traditional stamp is an assumption:
+					// stay a day clear of it, so that no entry is taken
+					// from both the journal and the text log.
+					t = t.Add(-matchZoneless)
+				}
+				return t
+			}
+		}
+		if err != nil {
+			break
+		}
+	}
+	return time.Time{}
+}
+
+// readAll reads the chosen files, oldest first.
+func (src *textSource) readAll(ctx *check.Context, loc *time.Location, emit func(event)) {
+	chosen := src.chosen
 	for i := len(chosen) - 1; i >= 0; i-- {
 		if ctx.Err() != nil {
-			return src
+			return
 		}
 		lf := chosen[i]
 		n, err := readLog(ctx, lf, lf.est+lf.est/4+(1<<20), loc, src, emit)
@@ -168,7 +272,6 @@ func readText(ctx *check.Context, budget int64, loc *time.Location, emit func(ev
 			src.read = append(src.read, lf.path)
 		}
 	}
-	return src
 }
 
 var errOverBudget = errors.New("over budget")

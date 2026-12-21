@@ -356,11 +356,63 @@ func TestGuessingRules(t *testing.T) {
 		{"five unknown names", attack(true, tag, day, time.Minute, 5, "198.51.100.7", names...) + accepted(true, tag, day.Add(time.Hour), "password", "alice", "198.51.100.7"), check.Suspicious, "guessed:198.51.100.7"},
 		{"four unknown names", attack(true, tag, day, time.Minute, 4, "198.51.100.7", names...) + accepted(true, tag, day.Add(time.Hour), "password", "alice", "198.51.100.7"), -1, ""},
 		{"login on a later day", attack(true, tag, day.Add(-72*time.Hour), time.Second, 500, "198.51.100.7", "root", "alice") + accepted(true, tag, day, "password", "alice", "198.51.100.7"), check.Suspicious, "guessed:198.51.100.7"},
+		// Guessing that stays under the daily number: two tries a day for
+		// three weeks, never a login in between.
+		{"slow guessing of one account", attack(true, tag, day.Add(-21*24*time.Hour), 12*time.Hour, 40, "198.51.100.7", "alice") + accepted(true, tag, day.Add(time.Hour), "password", "alice", "198.51.100.7"), check.Suspicious, "guessed:198.51.100.7"},
+		{"29 slow failures", attack(true, tag, day.Add(-21*24*time.Hour), 12*time.Hour, 29, "198.51.100.7", "alice") + accepted(true, tag, day.Add(time.Hour), "password", "alice", "198.51.100.7"), -1, ""},
+		// A person who mistypes a few times before every login, for months.
+		{"typos before every login", func() string {
+			var b strings.Builder
+			for i := 0; i < 40; i++ {
+				t0 := day.Add(time.Duration(i-60) * 26 * time.Hour)
+				b.WriteString(attack(true, tag, t0, 10*time.Second, 3, "198.51.100.7", "alice"))
+				b.WriteString(accepted(true, tag, t0.Add(time.Minute), "password", "alice", "198.51.100.7"))
+			}
+			return b.String()
+		}(), -1, ""},
+		// A tool that tries one password for a list of names does not stop
+		// at the name that works: the login comes before the address has
+		// tried enough names to be recognised.
+		{"login in the middle of a run", attack(true, tag, day, time.Second, 2, "198.51.100.7", "root", "admin") + accepted(true, tag, day.Add(3*time.Second), "password", "alice", "198.51.100.7") +
+			attack(true, tag, day.Add(5*time.Second), time.Second, 12, "198.51.100.7", names...), check.Suspicious, "guessed:198.51.100.7"},
+		{"login, and guessing at names days later", accepted(true, tag, day.Add(-72*time.Hour), "password", "alice", "198.51.100.7") +
+			attack(true, tag, day, time.Second, 12, "198.51.100.7", names...), check.Review, "guessed:198.51.100.7"},
+		{"key login in the middle of a run", attack(true, tag, day, time.Second, 2, "198.51.100.7", "root", "admin") + accepted(true, tag, day.Add(3*time.Second), "publickey", "alice", "198.51.100.7") +
+			attack(true, tag, day.Add(5*time.Second), time.Second, 12, "198.51.100.7", names...), -1, ""},
+		// An address many people share (office, campus, VPN exit): their
+		// mistakes add up, but there are logins between them.
+		{"shared address, many people mistype", func() string {
+			var b strings.Builder
+			for i := 0; i < 60; i++ {
+				t0 := day.Add(time.Duration(i) * 10 * time.Minute)
+				b.WriteString(line(true, t0, tag, fmt.Sprintf("Failed password for user%d from 198.51.100.7 port 4 ssh2", i)))
+				if i%8 == 0 {
+					b.WriteString(line(true, t0, tag, fmt.Sprintf("Failed password for invalid user usr%d from 198.51.100.7 port 4 ssh2", i)))
+				}
+				b.WriteString(accepted(true, tag, t0.Add(time.Minute), "password", fmt.Sprintf("user%d", i), "198.51.100.7"))
+			}
+			return b.String()
+		}(), -1, ""},
 		{"login before the guessing", accepted(true, tag, day.Add(-time.Hour), "password", "alice", "198.51.100.7") + attack(true, tag, day, time.Second, 500, "198.51.100.7", "alice"), -1, ""},
 		{"key login after guessing", attack(true, tag, day, time.Second, 500, "198.51.100.7", "alice") + accepted(true, tag, day.Add(time.Hour), "publickey", "alice", "198.51.100.7"), -1, ""},
 		{"login from another address", attack(true, tag, day, time.Second, 500, "198.51.100.7", "alice") + accepted(true, tag, day.Add(time.Hour), "password", "alice", "198.51.100.99"), -1, ""},
 		{"keyboard-interactive", attack(true, tag, day, time.Second, 30, "198.51.100.7", "alice") + accepted(true, tag, day.Add(time.Hour), "keyboard-interactive/pam", "alice", "198.51.100.7"), check.Suspicious, "guessed:198.51.100.7"},
-		{"IPv6", attack(true, tag, day, time.Second, 30, "2001:db8::bad", "alice") + accepted(true, tag, day.Add(time.Hour), "password", "alice", "2001:db8::bad"), check.Suspicious, "guessed:2001:db8::bad"},
+		{"IPv6", attack(true, tag, day, time.Second, 30, "2001:db8::bad", "alice") + accepted(true, tag, day.Add(time.Hour), "password", "alice", "2001:db8::bad"), check.Suspicious, "guessed:2001:db8::/64"},
+		// A guessing tool with an IPv6 network uses a new address for every attempt.
+		{"IPv6, a new address of one /64 each time", func() string {
+			var b strings.Builder
+			for i := 0; i < 30; i++ {
+				b.WriteString(attack(true, tag, day.Add(time.Duration(i)*time.Second), time.Second, 1, fmt.Sprintf("2001:db8:5:6:%x::%x", i+1, i*7+1), "alice"))
+			}
+			return b.String() + accepted(true, tag, day.Add(time.Hour), "password", "alice", "2001:db8:5:6:ffff::1")
+		}(), check.Suspicious, "guessed:2001:db8:5:6::/64"},
+		{"IPv6, different networks", func() string {
+			var b strings.Builder
+			for i := 0; i < 30; i++ {
+				b.WriteString(attack(true, tag, day.Add(time.Duration(i)*time.Second), time.Second, 1, fmt.Sprintf("2001:db8:5:%x::1", i+1), "alice"))
+			}
+			return b.String() + accepted(true, tag, day.Add(time.Hour), "password", "alice", "2001:db8:5:99::1")
+		}(), -1, ""},
 		{"internal address", attack(true, tag, day, time.Second, 30, "10.0.0.9", "alice") + accepted(true, tag, day.Add(time.Hour), "password", "alice", "10.0.0.9"), check.Review, "guessed:10.0.0.9"},
 		{"folded lines", line(true, day, tag, "Failed password for alice from 198.51.100.7 port 4 ssh2") + line(true, day.Add(time.Second), "sshd[9]", "message repeated 24 times: [ Failed password for alice from 198.51.100.7 port 4 ssh2]") +
 			accepted(true, tag, day.Add(time.Hour), "password", "alice", "198.51.100.7"), check.Suspicious, "guessed:198.51.100.7"},
@@ -438,7 +490,7 @@ func TestManyGuessersAreCapped(t *testing.T) {
 		t.Errorf("%d findings, want %d", n, maxBruteFindings)
 	}
 	checktest.Want(t, got, check.Suspicious, "guessed:203.0.113.30") // newest kept
-	if !strings.Contains(strings.Join(ctx.Notes(), "\n"), "30 addresses logged in after guessing") {
+	if !strings.Contains(strings.Join(ctx.Notes(), "\n"), "30 addresses that guessed passwords also logged in") {
 		t.Errorf("notes: %v", ctx.Notes())
 	}
 }
@@ -529,10 +581,13 @@ func TestSuToRoot(t *testing.T) {
 		{"login shell", "pam_unix(su-l:session): session opened for user root(uid=0) by (uid=33)", true},
 		{"nobody", "pam_unix(su:session): session opened for user root(uid=0) by (uid=65534)", true},
 		{"a person", "pam_unix(su:session): session opened for user root(uid=0) by alice(uid=1000)", false},
-		{"postgres has a shell", "pam_unix(su:session): session opened for user root(uid=0) by (uid=105)", false},
+		{"refused, by a person", "pam_unix(su:auth): authentication failure; logname=alice uid=1000 euid=0 tty=pts/0 ruser=alice rhost=  user=root", false},
+		{"refused, by postgres", "pam_unix(su:auth): authentication failure; logname= uid=105 euid=0 tty= ruser=postgres rhost=  user=root", false},
+		{"refused, for another account", "pam_unix(su:auth): authentication failure; logname= uid=33 euid=0 tty= ruser=www-data rhost=  user=alice", false},
+		{"refused, uid only inside the caller name", "pam_unix(su:auth): authentication failure; logname= uid=1000 euid=0 tty= ruser=uid=33 rhost=  user=root", false},
+		{"SFTP-only account has no shell either", "pam_unix(su:session): session opened for user root(uid=0) by (uid=1001)", true},
 		{"root to a service", "pam_unix(su:session): session opened for user www-data(uid=33) by (uid=0)", false},
 		{"to another user", "pam_unix(su:session): session opened for user alice(uid=1000) by (uid=33)", false},
-		{"failed", "pam_unix(su:auth): authentication failure; logname= uid=33 euid=0 tty= ruser=www-data rhost=  user=root", false},
 		{"unknown uid", "pam_unix(su:session): session opened for user root(uid=0) by (uid=4242)", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -549,6 +604,101 @@ func TestSuToRoot(t *testing.T) {
 	// the same line from another program is not su
 	got := run1(t, synthetic(t, "auth.log", line(true, day, "sudo", "pam_unix(su:session): session opened for user root(uid=0) by (uid=33)")))
 	checktest.None(t, got, check.Info)
+
+	// postgres has a login shell: an administrator may work as it, but it
+	// is also what a broken-into database runs as.
+	got = run1(t, synthetic(t, "auth.log", line(true, day, "su[7]", "pam_unix(su:session): session opened for user root(uid=0) by (uid=105)")))
+	checktest.Want(t, got, check.Review, "su-root:postgres")
+	checktest.None(t, got, check.Suspicious)
+
+	// www-data tried root passwords with su and was refused (Debian and
+	// RHEL forms of the line, su and su -).
+	refused := line(true, day, "su[8]", "pam_unix(su:auth): authentication failure; logname= uid=33 euid=0 tty= ruser=www-data rhost=  user=root") +
+		line(true, day.Add(time.Minute), "su[9]", "pam_unix(su-l:auth): authentication failure; logname= uid=33 euid=0 tty=pts/1 ruser=www-data rhost=  user=root") +
+		line(true, day.Add(time.Minute), "su[9]", "FAILED SU (to root) www-data on pts/1")
+	got = run1(t, synthetic(t, "auth.log", refused))
+	f := checktest.Want(t, got, check.Review, "su-refused:www-data")
+	if !strings.Contains(f.Title, "2 times") {
+		t.Errorf("title: %q", f.Title)
+	}
+	checktest.None(t, got, check.Suspicious)
+	// ... and then found it: one finding, the successful one.
+	got = run1(t, synthetic(t, "auth.log", refused+line(true, day.Add(time.Hour), "su[10]", "pam_unix(su:session): session opened for user root(uid=0) by (uid=33)")))
+	f = checktest.Want(t, got, check.Suspicious, "su-root:www-data")
+	if f.Evidence["refused"] != "2" || len(checktest.Find(got, "su-refused")) != 0 {
+		t.Errorf("got:\n%s", checktest.Dump(got))
+	}
+}
+
+// The journal reaches further back than the text log (the text log was
+// emptied, its old rotations were deleted, or the logger was installed
+// later): what the journal has from before the text log begins is read
+// too. Emptying auth.log does not hide a guessed password.
+func TestJournalBeforeTextLog(t *testing.T) {
+	// The journal fixture holds 2026-12-21 13:59 to 14:00; the text log begins a day later.
+	fs := journalRoot(t, "journal-debian12")
+	later := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
+	logFileAt(fs, "/var/log/auth.log", line(true, later, "CRON[4]", "pam_unix(cron:session): session opened for user root(uid=0) by (uid=0)")+
+		accepted(true, "sshd[9]", later.Add(time.Minute), "publickey", "alice", "198.51.100.7"), later.Add(time.Minute))
+	ctx := fs.Context()
+	got := checktest.Run(t, Check{}, ctx)
+	f := checktest.Want(t, got, check.Review, "guessed:127.0.0.1")
+	if !strings.Contains(f.Verify, "journalctl") || !strings.Contains(f.Evidence["source"], "journal") {
+		t.Errorf("guessed: verify %q source %q", f.Verify, f.Evidence["source"])
+	}
+	checktest.Want(t, got, check.Suspicious, "su-root:www-data")
+	f = checktest.Want(t, got, check.Info, "logins:alice")
+	if !strings.Contains(f.Verify, "zgrep") || !strings.Contains(f.Title, "198.51.100.7") {
+		t.Errorf("alice: %q %q", f.Title, f.Verify)
+	}
+	if n := strings.Join(ctx.Notes(), "\n"); !strings.Contains(n, "the systemd journal for the time before 2026-12-22 10:00 UTC") {
+		t.Errorf("notes: %v", ctx.Notes())
+	}
+
+	// A text log that begins before the journal: nothing is read twice.
+	// Traditional stamps have no zone, so the journal is only used for
+	// what is more than a day older than the first line.
+	for _, c := range []struct {
+		rfc   bool
+		start time.Time
+		want  int
+	}{
+		{true, time.Date(2026, 12, 21, 13, 0, 0, 0, time.UTC), 0},
+		{false, time.Date(2026, 12, 21, 23, 0, 0, 0, time.UTC), 0},
+		{false, time.Date(2026, 12, 23, 23, 0, 0, 0, time.UTC), 1},
+	} {
+		fs = journalRoot(t, "journal-debian12")
+		logFileAt(fs, "/var/log/auth.log", accepted(c.rfc, "sshd[9]", c.start, "publickey", "alice", "198.51.100.7"), c.start)
+		got = run1(t, fs)
+		if n := len(checktest.Find(got, "su-root:www-data")); n != c.want {
+			t.Errorf("text log from %s (rfc %v): %d journal findings, want %d:\n%s", c.start, c.rfc, n, c.want, checktest.Dump(got))
+		}
+	}
+}
+
+// Rotated files are put in order by their names: a copy of a disk made
+// without keeping modification times ("cp -r") still reads oldest first,
+// so guessing in an old file comes before the login in a newer one.
+func TestRotatedFilesOrderedByName(t *testing.T) {
+	for _, names := range [][]string{
+		{"/var/log/auth.log.3", "/var/log/auth.log.2", "/var/log/auth.log.1", "/var/log/auth.log"},
+		{"/var/log/secure-20261129", "/var/log/secure-20261206", "/var/log/secure-20261213", "/var/log/secure"},
+	} {
+		fs := newFS(t)
+		fs.File("/etc/passwd", passwdBasic, 0o644)
+		parts := []string{
+			attack(true, "sshd[5]", day.Add(-20*24*time.Hour), time.Minute, 30, "203.0.113.50", "alice"),
+			accepted(true, "sshd[5]", day.Add(-13*24*time.Hour), "publickey", "alice", "198.51.100.7"),
+			accepted(true, "sshd[5]", day.Add(-6*24*time.Hour), "password", "alice", "203.0.113.50"),
+			accepted(true, "sshd[5]", day, "publickey", "alice", "198.51.100.7"),
+		}
+		// the copy wrote the newest file first
+		for i, n := range names {
+			logFileAt(fs, n, parts[i], nowTime.Add(-time.Duration(i)*time.Second))
+		}
+		got := run1(t, fs)
+		checktest.Want(t, got, check.Suspicious, "guessed:203.0.113.50")
+	}
 }
 
 // --- hostile input ---------------------------------------------------------------
@@ -769,7 +919,7 @@ func TestJournalForgedEntriesIgnored(t *testing.T) {
 	fs.File("/var/log/journal/bcde22147af44b25850c8f0898bd7044/system.journal", gunzip(t, "journal-forged/system.journal.gz"), 0o640)
 	got := run1(t, fs)
 	f := checktest.Want(t, got, check.Info, "logins:root")
-	if !strings.Contains(f.Title, "root: 1 SSH logins from 1 address") || !strings.Contains(f.Title, "127.0.0.1") {
+	if !strings.Contains(f.Title, "root: 1 SSH login from 1 address") || !strings.Contains(f.Title, "127.0.0.1") {
 		t.Errorf("title: %q", f.Title)
 	}
 	checktest.None(t, got, check.Review)

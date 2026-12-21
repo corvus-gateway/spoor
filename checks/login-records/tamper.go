@@ -3,6 +3,7 @@ package loginrecords
 import (
 	"fmt"
 	"io/fs"
+	"os"
 	"path"
 	"strconv"
 	"strings"
@@ -49,6 +50,86 @@ func (r *run) tamper() {
 	}
 	r.emptied()
 	r.unlogged()
+	r.heldDeleted()
+}
+
+// loggers are the programs that write the text logs.
+var loggers = map[string]bool{"rsyslogd": true, "syslog-ng": true, "syslogd": true}
+
+// heldDeleted reports a system logger that still writes to a login log
+// which no longer exists under its name (only with a process view: a
+// live system). The logger
+// opens /var/log/auth.log once and keeps it open; when the file is deleted
+// or replaced by a new one ("rm", "sed -i", an editor that writes a new
+// file), the logger goes on writing into the old, now nameless file, and
+// /proc shows the open file as "/var/log/auth.log (deleted)". Log rotation
+// renames the file and tells the logger to reopen it, which never leaves
+// this.
+func (r *run) heldDeleted() {
+	proc := r.ctx.Proc
+	if proc == nil {
+		return // a detached disk: no processes to look at
+	}
+	procs, err := proc.Processes()
+	if err != nil {
+		return
+	}
+	self, err := os.Readlink(proc.File("self/ns/mnt"))
+	if err != nil {
+		return
+	}
+	seen := map[string]bool{}
+	for _, p := range procs {
+		if !loggers[p.Comm] || len(seen) >= 4 {
+			continue
+		}
+		pid := strconv.Itoa(p.PID)
+		// A logger inside a container has its own /var/log.
+		if ns, err := os.Readlink(proc.File(pid + "/ns/mnt")); err != nil || ns != self {
+			continue
+		}
+		fds, err := os.ReadDir(proc.File(pid + "/fd"))
+		if err != nil {
+			continue
+		}
+		for i, fd := range fds {
+			if i >= 1024 {
+				break
+			}
+			dst, err := os.Readlink(proc.File(pid + "/fd/" + fd.Name()))
+			if err != nil {
+				continue
+			}
+			name, ok := strings.CutSuffix(dst, " (deleted)")
+			if !ok || name != "/var/log/auth.log" && name != "/var/log/secure" || seen[name] {
+				continue
+			}
+			seen[name] = true
+			state := "does not exist any more"
+			if st, err := r.ctx.Root.Lstat(name); err == nil {
+				state = "is a new file, last written " + stamp16(st.ModTime())
+			}
+			r.out = append(r.out, check.Finding{
+				Key:      "tamper:replaced:" + name,
+				Attack:   []string{"T1070.002"},
+				Path:     name,
+				Severity: check.Review,
+				Title:    fmt.Sprintf("Login log %s was deleted or replaced while the logger (%s) had it open", name, p.Comm),
+				Reason: fmt.Sprintf("The system logger %s (process %d) is still writing to a file that was %s and has since been deleted; the file of that name now %s. Log rotation never leaves this (it renames the file and has the logger reopen it). Deleting the log, or removing lines from it with a tool that writes a new file (\"sed -i\"), does, and since then no login is written to the log that can be read.",
+					p.Comm, p.PID, name, state),
+				Verify: "ls -l /proc/" + pid + "/fd | grep -F '(deleted)'; ls -l " + name + "*",
+				Benign: "You deleted the log to free disk space, or edited it with sed -i or an editor. Either way logins are not being recorded where you can read them: restart the logger (systemctl restart rsyslog).",
+				Evidence: map[string]string{
+					"logger": p.Comm,
+					"pid":    pid,
+					"open":   dst,
+					"now":    state,
+				},
+				// Accepted, logger restarted, and then it happens again.
+				Fingerprint: check.HashString(pid, strconv.FormatUint(p.StartTicks, 10)),
+			})
+		}
+	}
 }
 
 // nullLinks reports login records replaced by a link to /dev/null (or by
@@ -210,6 +291,8 @@ func (r *run) utmpDamage(p string, u *utFile, steps bool) {
 			Verify:   dump,
 			Benign:   "The system clock was set back by hand or by a large correction while the system was running (a virtual machine restored from a snapshot, a wrong hardware clock).",
 			Evidence: map[string]string{"where": strings.Join(where, "; ")},
+			// An accepted finding comes back when a new step appears.
+			Fingerprint: check.HashString(strconv.Itoa(len(bs)), strconv.FormatInt(bs[len(bs)-1].to.Unix(), 10)),
 		})
 	}
 }
@@ -287,6 +370,8 @@ func (r *run) emptied() {
 				"earliest_before": stamp16(first),
 				"source":          r.sourceName(),
 			},
+			// Emptied again later: an accepted finding comes back.
+			Fingerprint: check.HashString(strconv.FormatInt(emptiedAt.Unix(), 10)),
 		})
 	}
 }
@@ -364,7 +449,7 @@ func (r *run) unlogged() {
 		Title:    fmt.Sprintf("%d SSH %s in the login record (wtmp) %s no login line in %s", len(missing), plural(len(missing), "session", "sessions"), plural(len(missing), "has", "have"), r.sourceName()),
 		Reason: fmt.Sprintf("For every SSH login with a terminal the server writes a record to /var/log/wtmp and a line \"Accepted ... for USER from ADDRESS\" to the log. For %s (latest: %s from %s at %s) the record exists but no such line does, although the log covers that time. Lines were removed from the log, or it was emptied or replaced after those logins.",
 			plural(len(missing), "this session", "these sessions"), show(last.user), last.addr, stamp16(last.t)),
-		Verify: "last -i -F | head -n 30; " + r.grepUser(last.user),
+		Verify: "last -i -F | head -n 30; " + r.grepUser(last.user, last.t),
 		Benign: "The system logger was stopped or broken at the time (a full disk, a logger restarted after rotation, messages dropped under a flood), or the session came through a connection that had logged in more than a day earlier.",
 		Evidence: map[string]string{
 			"sessions":     strings.Join(shown, "; "),
@@ -372,5 +457,7 @@ func (r *run) unlogged() {
 			"source":       r.sourceName(),
 			"wtmp_records": strconv.Itoa(len(r.wtmp.recs)),
 		},
+		// A newer session without a line brings an accepted finding back.
+		Fingerprint: check.HashString(last.user, last.addr.String(), strconv.FormatInt(last.sec, 10)),
 	})
 }

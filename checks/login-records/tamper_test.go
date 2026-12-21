@@ -3,6 +3,8 @@ package loginrecords
 import (
 	"encoding/binary"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -165,6 +167,14 @@ func TestZeroedRecords(t *testing.T) {
 		if a, b := checktest.Find(got, "tamper:zeroed")[0], checktest.Find(more, "tamper:zeroed")[0]; a.ID != b.ID || a.Fingerprint == b.Fingerprint {
 			t.Errorf("ID %s/%s fingerprint %s/%s", a.ID, b.ID, a.Fingerprint, b.Fingerprint)
 		}
+		// the first sessions of the file blanked, real records after them
+		got = run1(t, wtmpRoot(t, cat(zero[:2*l.size], logout(l, 1, t0.Add(2*time.Hour)), session(l, 2, "alice", "10.0.0.5", t0.Add(3*time.Hour)))))
+		f = checktest.Want(t, got, check.Suspicious, "tamper:zeroed:/var/log/wtmp")
+		if !strings.Contains(f.Evidence["where"], "2 zeroed at record 1") {
+			t.Errorf("evidence: %v", f.Evidence)
+		}
+		// a file of nothing but zeros is not a login record at all: silent
+		checktest.None(t, run1(t, wtmpRoot(t, string(zero))), check.Review)
 		// rotated copy and btmp are looked at as well
 		fs := wtmpRoot(t, cat(boot(l, t0)))
 		fs.File("/var/log/wtmp.1", cat(boot(l, t0.Add(-time.Hour)), zero, session(l, 1, "alice", "10.0.0.5", t0)), 0o664)
@@ -359,5 +369,44 @@ func TestBinaryRecordsOnly(t *testing.T) {
 		fs.File("/var/log/wtmp", data(t, d.name+"/wtmp"), 0o664)
 		fs.File("/var/log/btmp", data(t, d.name+"/btmp"), 0o660)
 		checktest.None(t, run1(t, fs), check.Review)
+	}
+}
+
+// The logger still writes to a log file that was deleted or replaced under
+// it ("rm", "sed -i"): /proc shows its open file as "(deleted)". A rotated
+// file that is still open (between the rename and the logger's reopening)
+// and a logger in a container are not reported.
+func TestLogDeletedUnderTheLogger(t *testing.T) {
+	mk := func(open, ns string) *checktest.FS {
+		fs := synthetic(t, "auth.log", accepted(true, "sshd[5]", day, "publickey", "alice", "198.51.100.7"))
+		fs.Process(checktest.FakeProcess{PID: 412, PPID: 1, Comm: "rsyslogd", Cmdline: []string{"/usr/sbin/rsyslogd", "-n"}, Exe: "/usr/sbin/rsyslogd", MountNS: ns})
+		fs.Process(checktest.FakeProcess{PID: 500, PPID: 1, Comm: "nginx", Cmdline: []string{"nginx"}, Exe: "/usr/sbin/nginx", MountNS: "mnt:[4026531841]"})
+		for pid, target := range map[string]string{"412": open, "500": "/var/log/auth.log (deleted)"} {
+			if err := os.Symlink(target, filepath.Join(fs.ProcDir, pid, "fd", "7")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.MkdirAll(filepath.Join(fs.ProcDir, "self", "ns"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("mnt:[4026531841]", filepath.Join(fs.ProcDir, "self", "ns", "mnt")); err != nil {
+			t.Fatal(err)
+		}
+		return fs
+	}
+	got := run1(t, mk("/var/log/auth.log (deleted)", "mnt:[4026531841]"))
+	f := checktest.Want(t, got, check.Review, "tamper:replaced:/var/log/auth.log")
+	if !strings.Contains(f.Verify, "/proc/412/fd") || !strings.Contains(f.Reason, "is a new file") {
+		t.Errorf("finding: %q %q", f.Verify, f.Reason)
+	}
+	checktest.None(t, got, check.Suspicious)
+	for _, c := range [][2]string{
+		{"/var/log/auth.log", "mnt:[4026531841]"},             // the normal state
+		{"/var/log/auth.log.1", "mnt:[4026531841]"},           // rotated, not yet reopened
+		{"/var/log/auth.log.1 (deleted)", "mnt:[4026531841]"}, // an old rotation removed
+		{"/var/log/auth.log (deleted)", "mnt:[4026532999]"},   // a logger in a container
+		{"/var/log/nginx/access.log (deleted)", "mnt:[4026531841]"},
+	} {
+		checktest.None(t, run1(t, mk(c[0], c[1])), check.Review)
 	}
 }

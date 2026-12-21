@@ -66,6 +66,7 @@ type journalSource struct {
 	capped  bool
 	entries int // sshd, dropbear or su entries understood
 	sshd    int
+	before  time.Time // only entries older than this are taken (zero: all)
 	oldest  time.Time
 	newest  time.Time
 }
@@ -128,10 +129,22 @@ func findJournals(ctx *check.Context) (files []journalFile, denied []string) {
 
 // readJournal reads the newest journal files within budget (bytes of
 // journal files) and calls emit for every understood entry, oldest file
-// first.
-func readJournal(ctx *check.Context, budget int64, emit func(event)) *journalSource {
-	src := &journalSource{}
+// first. With a non-zero before, only entries older than that are taken
+// (and only the files that can hold such entries are read): the part of
+// the journal that reaches further back than the text logs.
+func readJournal(ctx *check.Context, budget int64, before time.Time, emit func(event)) *journalSource {
+	src := &journalSource{before: before}
 	files, denied := findJournals(ctx)
+	if !before.IsZero() {
+		cut, n := before.UnixMicro(), 0
+		for _, jf := range files {
+			if cut > 0 && jf.head != 0 && jf.head < uint64(cut) {
+				files[n] = jf
+				n++
+			}
+		}
+		files = files[:n]
+	}
 	src.found, src.denied = len(files), denied
 	start := len(files)
 	for left := budget; start > 0; start-- {
@@ -287,6 +300,9 @@ func readJournalFile(ctx *check.Context, jf journalFile, src *journalSource, emi
 			}
 			ev := m.ev
 			ev.t = time.UnixMicro(int64(realtime)).UTC()
+			if !src.before.IsZero() && !ev.t.Before(src.before) {
+				break
+			}
 			src.entries++
 			if m.family != "su" {
 				src.sshd++

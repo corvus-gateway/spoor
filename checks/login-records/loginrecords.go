@@ -28,6 +28,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/corvus-gateway/spoor/internal/check"
 	"github.com/corvus-gateway/spoor/internal/sysview"
@@ -76,10 +77,13 @@ type run struct {
 	uidMin int
 	an     *analysis
 	// where the login lines came from: "text", "journal", "utmp" or "".
-	source   string
-	logBase  string // text: "/var/log/auth.log" or "/var/log/secure"
-	text     *textSource
-	journal  *journalSource
+	source  string
+	logBase string // text: "/var/log/auth.log" or "/var/log/secure"
+	text    *textSource
+	journal *journalSource
+	// cut is where the text logs begin, when the journal was read for
+	// the time before it (zero otherwise).
+	cut      time.Time
 	zoneOK   bool
 	wtmp     *utFile
 	btmp     *utFile
@@ -108,7 +112,17 @@ func (Check) Run(ctx *check.Context) ([]check.Finding, error) {
 	if !ctx.Full {
 		textBudget, journalBudget = maxTextQuick, maxJournalQuick
 	}
-	r.text = readText(ctx, textBudget, loc, r.an.add)
+	r.text = planText(ctx, textBudget)
+	// Where the journal reaches further back than the text logs (old
+	// rotations were deleted, the logger was installed later, or the
+	// text log was emptied), its older entries come first.
+	if cut := r.text.firstStamp(ctx, loc); !cut.IsZero() {
+		r.journal = readJournal(ctx, journalBudget, cut, r.an.add)
+		if r.journal.sshd > 0 {
+			r.cut = cut
+		}
+	}
+	r.text.readAll(ctx, loc, r.an.add)
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
@@ -127,7 +141,8 @@ func (Check) Run(ctx *check.Context) ([]check.Finding, error) {
 		// only one left).
 		su := r.an.su
 		r.an = newAnalysis()
-		r.journal = readJournal(ctx, journalBudget, r.an.add)
+		r.cut = time.Time{}
+		r.journal = readJournal(ctx, journalBudget, time.Time{}, r.an.add)
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
@@ -220,24 +235,37 @@ func (r *run) fromUtmp() {
 	r.source = "utmp"
 }
 
-// grep returns a command that shows the log lines mentioning an address.
-func (r *run) grep(addr netip.Addr) string {
+// inJournal reports whether an event at time t was read from the journal.
+func (r *run) inJournal(t time.Time) bool {
+	return r.source == "journal" || r.source == "text" && !r.cut.IsZero() && t.Before(r.cut)
+}
+
+// countThenAccepted ends a pipeline of one address's lines: it prints the
+// accepted logins and the number of refused attempts, however many
+// thousand refusals surround the login.
+const countThenAccepted = `awk '/Accepted/ {print} /Failed/ {n++} END {print n+0, "failed attempts"}' | tail -n 30`
+
+const journalSSH = "journalctl --no-pager -o short-iso _COMM=sshd + _COMM=sshd-session + _COMM=sshd-auth"
+
+// grep returns a command that shows the log lines mentioning an address;
+// t is the time of the login the finding is about.
+func (r *run) grep(addr netip.Addr, t time.Time) string {
 	a := addr.String()
-	switch r.source {
-	case "text":
-		return "zgrep -a -h -F -e " + check.Quote("from "+a+" ") + " " + r.logBase + "* | grep -a -E 'Accepted|Failed' | tail -n 40"
-	case "journal":
-		return "journalctl --no-pager -o short-iso _COMM=sshd + _COMM=sshd-session | grep -F -e " + check.Quote("from "+a+" ") + " | grep -E 'Accepted|Failed' | tail -n 40"
+	switch {
+	case r.inJournal(t):
+		return journalSSH + " | grep -F -e " + check.Quote("from "+a+" ") + " | " + countThenAccepted
+	case r.source == "text":
+		return "zgrep -a -h -F -e " + check.Quote("from "+a+" ") + " " + r.logBase + "* | " + countThenAccepted
 	}
 	return "lastb -i -F | grep -F -e " + check.Quote(a) + " | tail -n 20; last -i -F | grep -F -e " + check.Quote(a)
 }
 
-func (r *run) grepUser(user string) string {
-	switch r.source {
-	case "text":
+func (r *run) grepUser(user string, t time.Time) string {
+	switch {
+	case r.inJournal(t):
+		return journalSSH + " | grep -F -e " + check.Quote(" for "+user+" from ") + " | grep Accepted | tail -n 40"
+	case r.source == "text":
 		return "zgrep -a -h -F -e " + check.Quote(" for "+user+" from ") + " " + r.logBase + "* | grep -a Accepted | tail -n 40"
-	case "journal":
-		return "journalctl --no-pager -o short-iso _COMM=sshd + _COMM=sshd-session | grep -F -e " + check.Quote(" for "+user+" from ") + " | grep Accepted | tail -n 40"
 	}
 	return "last -i -F " + check.Quote(user) + " | head -n 40"
 }
@@ -245,6 +273,9 @@ func (r *run) grepUser(user string) string {
 func (r *run) sourceName() string {
 	switch r.source {
 	case "text":
+		if !r.cut.IsZero() {
+			return r.logBase + " and its rotated files, and the systemd journal for the time before " + stamp16(r.cut)
+		}
 		return r.logBase + " and its rotated files"
 	case "journal":
 		return "the systemd journal"
@@ -252,6 +283,17 @@ func (r *run) sourceName() string {
 		return "/var/log/wtmp and /var/log/btmp"
 	}
 	return "nothing"
+}
+
+// sourceAt names the record an event at time t was read from.
+func (r *run) sourceAt(t time.Time) string {
+	switch {
+	case r.source == "text" && r.inJournal(t):
+		return "the systemd journal (it reaches further back than " + r.logBase + ")"
+	case r.source == "text":
+		return r.logBase + " and its rotated files"
+	}
+	return r.sourceName()
 }
 
 // guessed reports addresses that guessed passwords and then logged in.
@@ -262,28 +304,41 @@ func (r *run) guessed() {
 	}
 	var hits []hit
 	for a, s := range r.an.addrs {
-		if len(s.succ) > 0 {
+		if len(s.succ) > 0 || s.earlyHit() && !r.an.weak {
 			hits = append(hits, hit{a, s})
 		}
 	}
+	newest := func(s *addrState) time.Time {
+		if len(s.succ) > 0 {
+			return s.succ[len(s.succ)-1].t
+		}
+		return s.early.t
+	}
 	sort.Slice(hits, func(i, j int) bool {
-		ti, tj := hits[i].s.succ[len(hits[i].s.succ)-1].t, hits[j].s.succ[len(hits[j].s.succ)-1].t
+		ti, tj := newest(hits[i].s), newest(hits[j].s)
 		if !ti.Equal(tj) {
 			return ti.After(tj)
 		}
 		return hits[i].addr.Less(hits[j].addr)
 	})
 	if len(hits) > maxBruteFindings {
-		r.ctx.Note("login-records: %d addresses logged in after guessing passwords; the %d with the newest logins are reported", len(hits), maxBruteFindings)
+		r.ctx.Note("login-records: %d addresses that guessed passwords also logged in; the %d with the newest logins are reported", len(hits), maxBruteFindings)
 		hits = hits[:maxBruteFindings]
 	}
 	for _, h := range hits {
-		s, first := h.s, h.s.succ[0]
+		s := h.s
+		// before: the login came first and the guessing was recognised
+		// afterwards (the address went on trying other names).
+		before := len(s.succ) == 0
+		first := s.early
+		if !before {
+			first = s.succ[0]
+		}
 		r.reported[h.addr] = true
 		var accounts []string
 		seen := map[string]bool{}
-		for _, x := range s.succ {
-			if !seen[x.user] {
+		for _, x := range append([]success{s.early}, s.succ...) {
+			if x.user != "" && !seen[x.user] {
 				seen[x.user] = true
 				accounts = append(accounts, show(x.user))
 			}
@@ -294,18 +349,21 @@ func (r *run) guessed() {
 			how = fmt.Sprintf("%d failed password attempts for %d different account names", first.failed, len(s.names))
 		case "invalid":
 			how = fmt.Sprintf("attempts for %d account names that do not exist (%d failed passwords)", len(s.invalid), first.failed)
+		case "streak":
+			how = fmt.Sprintf("%d failed password attempts since %s without a single login in between", first.failed, stamp16(s.firstFail))
 		}
+		const benign = "A person or a script of yours that kept trying an old password (a backup job, a monitoring probe, a deploy tool) and logged in after the password was corrected, or a security scanner you ran from an address you also log in from. If you do not know the address, treat the account as taken over: change its password, look at what it did, and check the other findings."
 		f := check.Finding{
-			Key:      "guessed:" + h.addr.String(),
+			Key:      "guessed:" + netName(h.addr),
 			Attack:   []string{"T1110", "T1078"},
 			Severity: check.Suspicious,
-			Title:    fmt.Sprintf("Password guessing from %s succeeded: logged in as %s at %s", h.addr, show(first.user), stamp16(first.t)),
+			Title:    fmt.Sprintf("Password guessing from %s succeeded: logged in as %s at %s", netName(h.addr), show(first.user), stamp16(first.t)),
 			Reason: fmt.Sprintf("This address made %s and then logged in with a password as %s. That is what a guessed password looks like in the log: many refusals, then one acceptance from the same address.",
 				how, show(first.user)),
-			Verify: r.grep(h.addr),
-			Benign: "A person or a script of yours that kept trying an old password (a backup job, a monitoring probe, a deploy tool) and logged in after the password was corrected. If you do not know the address, treat the account as taken over: change its password, look at what it did, and check the other findings.",
+			Verify: r.grep(first.addr, first.t),
+			Benign: benign,
 			Evidence: map[string]string{
-				"address":         h.addr.String(),
+				"address":         first.addr.String(),
 				"failed_attempts": strconv.Itoa(s.fails),
 				"most_in_24h":     strconv.Itoa(s.peak),
 				"names_tried":     nameList(s.names),
@@ -313,23 +371,41 @@ func (r *run) guessed() {
 				"first_login":     stamp16(first.t) + " as " + show(first.user) + " (" + first.method + ")",
 				"logins_after":    strconv.Itoa(s.nSucc),
 				"accounts":        strings.Join(accounts, ", "),
-				"source":          r.sourceName(),
+				"source":          r.sourceAt(first.t),
 			},
 		}
 		if len(s.names) >= maxNamesKept {
 			f.Evidence["names_tried"] += " (and more)"
 		}
+		if h.addr.Is6() && !h.addr.IsLoopback() {
+			// The command in "check" shows the one address that logged in.
+			f.Evidence["network"] = netName(h.addr)
+			f.Reason += fmt.Sprintf(" (IPv6 addresses of one /64 network are counted together, because one machine can use any address in it: here %s; the login came from %s.)", netName(h.addr), first.addr)
+		}
+		if before {
+			f.Title = fmt.Sprintf("Address %s logged in as %s with a password at %s and guessed at other accounts", netName(h.addr), show(first.user), stamp16(first.t))
+			f.Reason = fmt.Sprintf("This address logged in with a password as %s and afterwards tried passwords for at least %d other account names (%d failed attempts in all). Guessing tools try one password after another for a list of names and do not stop at the one that works; a person who knows a password has no reason to try other names.",
+				show(first.user), guessNames, s.fails)
+			f.Evidence["logins_before"] = strconv.Itoa(s.nEarly)
+			f.Evidence["guessing_seen"] = stamp16(s.namesAt)
+			if s.namesAt.Sub(first.t) > midRun {
+				// Not one run: the login and the guessing are far apart
+				// and may have nothing to do with each other.
+				f.Severity = check.Review
+				f.Reason += " Here the guessing came more than an hour after the login, so the two may be unrelated."
+			}
+		}
 		switch {
 		case r.an.weak:
 			f.Severity = check.Review
-			f.Title = fmt.Sprintf("Address %s had many failed logins and later a session as %s at %s", h.addr, show(first.user), stamp16(first.t))
+			f.Title = fmt.Sprintf("Address %s had many failed logins and later a session as %s at %s", netName(h.addr), show(first.user), stamp16(first.t))
 			f.Reason = fmt.Sprintf("The failed-login record (btmp) holds %d failed attempts from this address, and the login record (wtmp) a session from it afterwards. No log line of the SSH server could be read, so whether that login used a password or a key is not known.", first.failed)
 		case !external(h.addr):
 			// Behind a proxy, a jump host or a port forward every client
 			// has the same internal address: the guesses and the login
 			// may be different people.
 			f.Severity = check.Review
-			f.Benign = "The address is an internal one. If connections reach this server through a proxy, a jump host, a VPN gateway or a forwarded container port, everyone arrives from that address, and the guesses and the login may be different clients. Otherwise a machine in your own network guessed its way in: " + f.Benign
+			f.Benign = "The address is an internal one. If connections reach this server through a proxy, a jump host, a VPN gateway or a forwarded container port, everyone arrives from that address, and the guesses and the login may be different clients. Otherwise a machine in your own network guessed its way in: " + benign
 		}
 		r.out = append(r.out, f)
 	}
@@ -354,7 +430,7 @@ func (r *run) rootPasswords() {
 	}
 	var hits []hit
 	for k, sp := range r.an.pwLogins {
-		if r.isRoot(k.user) && external(k.addr) && !r.reported[k.addr] {
+		if r.isRoot(k.user) && external(k.addr) && !r.reported[netKey(k.addr)] {
 			hits = append(hits, hit{k, sp})
 		}
 	}
@@ -383,7 +459,7 @@ func (r *run) rootPasswords() {
 			Severity: check.Review,
 			Title:    fmt.Sprintf("%s logged in with a password from %s (%s, last %s)", show(h.k.user), h.k.addr, times, stamp16(h.sp.last)),
 			Reason:   "The administrator account was entered with a password from an internet address. Guessing programs try root's password on every reachable server all day; if this address is not yours, one of them may have found it.",
-			Verify:   r.grep(h.k.addr),
+			Verify:   r.grep(h.k.addr, h.sp.last),
 			Benign:   "You, logging in as root with its password from home, the office or another server. If so, consider SSH keys and \"PermitRootLogin prohibit-password\"; then this cannot happen by guessing.",
 			Evidence: map[string]string{
 				"address": h.k.addr.String(),
@@ -444,7 +520,7 @@ func (r *run) serviceLogins() {
 			Title:    fmt.Sprintf("System account %s logged in over SSH with a password (last %s)", show(name), stamp16(a.last)),
 			Reason: fmt.Sprintf("%s (UID %d, shell %s) is an account for a service, not for a person: nobody logs in as it. A password login means it was given a password, or a weak one was guessed. Even without a shell, such a login can forward network connections through this server.",
 				show(name), u.UID, show(u.Shell)),
-			Verify: r.grepUser(name),
+			Verify: r.grepUser(name, a.last),
 			Benign: "An account you use for file transfer (SFTP) or administration although it has a system UID.",
 			Evidence: map[string]string{
 				"account":   show(name),
@@ -468,7 +544,9 @@ func (r *run) serviceLogins() {
 	}
 }
 
-// suRoot reports su to root by service accounts.
+// suRoot reports su to root by accounts that no person works as: any
+// account without a login shell, and system accounts with one (postgres,
+// git), which are what a broken-into service runs as.
 func (r *run) suRoot() {
 	if !r.haveU {
 		return
@@ -481,17 +559,18 @@ func (r *run) suRoot() {
 	for _, uid := range uids {
 		st := r.an.su[uid]
 		u, ok := r.byUID[uid]
-		if !ok || uid == 0 || !(uid < r.uidMin || uid == 65534) || u.CanLogin() {
-			continue
+		system := uid < r.uidMin || uid == 65534
+		if !ok || uid == 0 || u.CanLogin() && !system {
+			continue // root itself, a person, or an account that no longer exists
 		}
-		src := r.logBase
-		verify := "zgrep -a -h -E -e " + check.Quote(`su(\[[0-9]+\])?: .*session opened for user root.*uid=`+strconv.Itoa(uid)+`\)`) + " " + src + "* | tail -n 20"
-		if r.source != "text" && (r.journal != nil && r.journal.entries > 0) {
-			verify = "journalctl --no-pager -o short-iso _COMM=su | grep -E -e " + check.Quote(`session opened for user root.*uid=`+strconv.Itoa(uid)+`\)`) + " | tail -n 20"
-		} else if src == "" {
-			verify = "grep -a -h 'session opened for user root' /var/log/auth.log* /var/log/secure* | tail -n 20"
+		pattern := `session opened for user root.*uid=` + strconv.Itoa(uid) + `\)|authentication failure.* uid=` + strconv.Itoa(uid) + ` .*user=root`
+		verify := "zgrep -a -h -E -e " + check.Quote(`su(\[[0-9]+\])?: .*(`+pattern+`)`) + " " + r.logBase + "* | tail -n 20"
+		if r.inJournal(st.last) {
+			verify = "journalctl --no-pager -o short-iso _COMM=su | grep -E -e " + check.Quote(pattern) + " | tail -n 20"
+		} else if r.logBase == "" {
+			verify = "grep -a -h -E 'session opened for user root|authentication failure' /var/log/auth.log* /var/log/secure* | grep -a ' su' | tail -n 20"
 		}
-		r.out = append(r.out, check.Finding{
+		f := check.Finding{
 			Key:      "su-root:" + u.Name,
 			Attack:   []string{"T1078"},
 			Severity: check.Suspicious,
@@ -505,10 +584,29 @@ func (r *run) suRoot() {
 				"uid":     strconv.Itoa(uid),
 				"shell":   show(u.Shell),
 				"times":   strconv.Itoa(st.count),
+				"refused": strconv.Itoa(st.refused),
 				"first":   stamp16(st.first),
 				"last":    stamp16(st.last),
 			},
-		})
+		}
+		switch {
+		case st.count == 0 && u.CanLogin():
+			continue // a wrong password typed by whoever works as postgres
+		case st.count == 0:
+			// Tried and refused: nothing was gained, but the account has
+			// no business running su at all.
+			f.Key = "su-refused:" + u.Name
+			f.Severity = check.Review
+			f.Title = fmt.Sprintf("Service account %s tried to become root with su and was refused (%d %s, last %s)", show(u.Name), st.refused, plural(st.refused, "time", "times"), stamp16(st.last))
+			f.Reason = fmt.Sprintf("%s (UID %d) has no login shell: no person works as it. Something running as this account ran su for root and gave a wrong password. That is what an intruder inside a web application or database does when trying root passwords.", show(u.Name), uid)
+			f.Benign = "You, after switching to this account by hand (\"su -s /bin/sh " + u.Name + "\") and then typing su."
+		case u.CanLogin():
+			f.Severity = check.Review
+			f.Title = fmt.Sprintf("System account %s became root with su (last %s)", show(u.Name), stamp16(st.last))
+			f.Reason = fmt.Sprintf("%s (UID %d) is the account of a service, with a login shell. Whoever ran su as it knew root's password: an administrator who works as this account, or an intruder who got in through the service and guessed or found the password.", show(u.Name), uid)
+			f.Benign = "An administrator who logs in or switches to this account (a database administrator as postgres) and then uses su to become root."
+		}
+		r.out = append(r.out, f)
 	}
 }
 
@@ -536,6 +634,12 @@ func (r *run) summary() {
 		what := "SSH logins"
 		if r.an.weak {
 			what = "sessions in wtmp"
+		}
+		if ac.count == 1 {
+			what = strings.TrimSuffix(what, "s")
+			if r.an.weak {
+				what = "session in wtmp"
+			}
 		}
 		title := fmt.Sprintf("%s: %d %s from %d %s, latest %s", show(name), ac.count, what, nAddr, plural(nAddr, "address", "addresses"), stamp16(ac.last))
 		if ac.lastAddr.IsValid() {
@@ -574,7 +678,7 @@ func (r *run) summary() {
 			Severity: check.Info,
 			Title:    title,
 			Reason:   "Successful logins of this account in the records that were read. Listed without judgement, so you can see at a glance whether the addresses are yours.",
-			Verify:   r.grepUser(name),
+			Verify:   r.grepUser(name, ac.last),
 			Evidence: map[string]string{
 				"account":   show(name),
 				"logins":    strconv.Itoa(ac.count),
@@ -619,7 +723,7 @@ func (r *run) notes() {
 	case r.source == "utmp":
 		ctx.Note("login-records: no SSH server lines in the text logs or the journal; failed and successful logins were taken from btmp and wtmp, which do not say whether a password was used")
 	case r.source != "":
-		ctx.Note("login-records: read %s: %d failed password attempts, %d addresses with refused attempts, %d accepted logins", r.sourceName(), r.an.failures, len(r.an.addrs), r.an.accepts)
+		ctx.Note("login-records: read %s: %d failed password attempts from %d %s, %d accepted logins", r.sourceName(), r.an.failures, r.an.refused, plural(r.an.refused, "address", "addresses"), r.an.accepts)
 	}
 }
 

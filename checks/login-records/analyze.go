@@ -6,23 +6,40 @@ import (
 	"time"
 )
 
-// Thresholds for "this address was guessing passwords". An address counts
-// as guessing once one of these is true:
+// Thresholds for "this address was guessing passwords". All of them count
+// what an address did without logging in: every accepted login from the
+// address starts the counts again. A person who mistypes logs in in the
+// end, and an address many people share (an office, a campus, a VPN exit)
+// has logins between its mistakes; a guessing tool has none until it
+// finds a password. An address counts as guessing once one of these is
+// true:
 //
 //   - guessFails failed password attempts within guessWindow. People
 //     mistype: three tries per connection, a few connections. Twenty in a
-//     day is beyond a person with the right password in mind, and far
-//     below any guessing run (hundreds to thousands of attempts).
-//   - guessNames different account names tried, at any pace. This catches
-//     the slow runs that stay under every rate limit.
+//     day without getting in is beyond a person with the right password in
+//     mind, and far below any guessing run (hundreds to thousands).
+//   - guessStreak failed attempts at any pace. Tools that stay under the
+//     daily number (a few tries a day for weeks, as they do against
+//     fail2ban) are caught by this.
+//   - guessNames different account names tried.
 //   - guessInvalid different names that do not exist. A person may mistype
 //     one name, hardly five different ones.
+//
+// Once an address counts as guessing it stays so: a password login from it
+// days later is still reported.
 const (
 	guessFails   = 20
 	guessWindow  = 24 * time.Hour
+	guessStreak  = 30
 	guessNames   = 10
 	guessInvalid = 5
 )
+
+// midRun is how soon after a password login an address must have tried
+// guessNames other names for the login to count as part of the same run (a
+// tool that tries one password for a list of names does not stop at the
+// name that worked).
+const midRun = time.Hour
 
 const (
 	maxAddrs     = 300000 // addresses followed (the rest are counted)
@@ -37,20 +54,35 @@ type addrState struct {
 	fails      int // failed password attempts in all
 	winStart   time.Time
 	winFails   int
-	peak       int // most failures within one window
-	names      map[string]bool
+	streak     int             // failures since the last accepted login from the address
+	peak       int             // most failures within one window
+	names      map[string]bool // every name tried (for display)
 	invalid    map[string]bool
+	runNames   map[string]bool // names tried since the last accepted login
+	runInvalid map[string]bool
+	namesAt    time.Time // when runNames reached guessNames
 	firstFail  time.Time
 	lastFail   time.Time
 	guessingAt time.Time // when a threshold was crossed (zero: never)
 	why        string
 	succ       []success // password logins after guessingAt
 	nSucc      int
+	// The last password login before guessingAt, and how many there
+	// were: reported when the address then guesses at account names.
+	early  success
+	nEarly int
+}
+
+// earlyHit reports whether the address logged in with a password and
+// afterwards turned out to be guessing at account names.
+func (s *addrState) earlyHit() bool {
+	return s.nEarly > 0 && !s.namesAt.IsZero()
 }
 
 type success struct {
 	t      time.Time
 	user   string
+	addr   netip.Addr
 	method string
 	failed int // failures counted up to this login
 }
@@ -75,7 +107,8 @@ type span struct {
 type suState struct {
 	uid         int
 	name        string
-	count       int
+	count       int // sessions opened for root
+	refused     int // attempts refused
 	first, last time.Time
 }
 
@@ -86,6 +119,7 @@ type acceptKey struct {
 
 type analysis struct {
 	addrs     map[netip.Addr]*addrState
+	refused   int // addresses with a refused attempt
 	dropped   int // events of addresses beyond maxAddrs
 	accts     map[string]*acctState
 	pwLogins  map[acceptKey]*span // password logins by account and address
@@ -114,7 +148,7 @@ func (a *analysis) state(addr netip.Addr, create bool) *addrState {
 		a.dropped++
 		return nil
 	}
-	s := &addrState{names: map[string]bool{}, invalid: map[string]bool{}}
+	s := &addrState{names: map[string]bool{}, invalid: map[string]bool{}, runNames: map[string]bool{}, runInvalid: map[string]bool{}}
 	a.addrs[addr] = s
 	return s
 }
@@ -130,15 +164,29 @@ func (a *analysis) add(e event) {
 		if !e.addr.IsValid() {
 			return
 		}
-		s := a.state(e.addr, true)
+		s := a.state(netKey(e.addr), true)
 		if s == nil {
 			return
+		}
+		if s.fails == 0 && len(s.names) == 0 {
+			a.refused++
 		}
 		if len(s.names) < maxNamesKept {
 			s.names[e.user] = true
 		}
-		if (e.kind == evInvalid || e.invalid) && len(s.invalid) < maxNamesKept {
-			s.invalid[e.user] = true
+		if len(s.runNames) < maxNamesKept {
+			s.runNames[e.user] = true
+			if len(s.runNames) == guessNames && s.namesAt.IsZero() {
+				s.namesAt = e.t
+			}
+		}
+		if e.kind == evInvalid || e.invalid {
+			if len(s.invalid) < maxNamesKept {
+				s.invalid[e.user] = true
+			}
+			if len(s.runInvalid) < maxNamesKept {
+				s.runInvalid[e.user] = true
+			}
 		}
 		if e.kind == evFail {
 			a.failures += e.n
@@ -151,6 +199,7 @@ func (a *analysis) add(e event) {
 				s.winStart, s.winFails = e.t, 0
 			}
 			s.winFails += e.n
+			s.streak += e.n
 			if s.winFails > s.peak {
 				s.peak = s.winFails
 			}
@@ -159,10 +208,12 @@ func (a *analysis) add(e event) {
 			switch {
 			case s.winFails >= guessFails:
 				s.guessingAt, s.why = e.t, "fails"
-			case len(s.names) >= guessNames:
+			case len(s.runNames) >= guessNames:
 				s.guessingAt, s.why = e.t, "names"
-			case len(s.invalid) >= guessInvalid:
+			case len(s.runInvalid) >= guessInvalid:
 				s.guessingAt, s.why = e.t, "invalid"
+			case s.streak >= guessStreak:
+				s.guessingAt, s.why = e.t, "streak"
 			}
 		}
 	case evAccept:
@@ -208,15 +259,33 @@ func (a *analysis) add(e event) {
 					sp.count += e.n
 					sp.last = e.t
 				}
-				if s := a.state(e.addr, false); s != nil && !s.guessingAt.IsZero() {
-					s.nSucc += e.n
-					if len(s.succ) < maxSucc {
-						s.succ = append(s.succ, success{t: e.t, user: e.user, method: e.method, failed: s.fails})
+				// The address is followed from its first password login
+				// on, so that guessing which starts afterwards is seen.
+				if s := a.state(netKey(e.addr), !a.weak); s != nil {
+					x := success{t: e.t, user: e.user, addr: e.addr, method: e.method, failed: s.fails}
+					if s.guessingAt.IsZero() {
+						s.early, s.nEarly = x, s.nEarly+e.n
+					} else {
+						s.nSucc += e.n
+						if len(s.succ) < maxSucc {
+							s.succ = append(s.succ, x)
+						}
 					}
 				}
 			}
+			if s := a.state(netKey(e.addr), false); s != nil && s.namesAt.IsZero() {
+				// Someone got in from this address: what was refused
+				// before is put down to mistakes, and counting starts
+				// again. (Not once the address has tried guessNames
+				// names in one go: that is decided.)
+				s.streak, s.winFails, s.winStart = 0, 0, time.Time{}
+				if s.guessingAt.IsZero() {
+					clear(s.runNames)
+					clear(s.runInvalid)
+				}
+			}
 		}
-	case evSuRoot:
+	case evSuRoot, evSuFail:
 		st := a.su[e.byUID]
 		if st == nil {
 			if len(a.su) >= maxAccounts {
@@ -225,9 +294,34 @@ func (a *analysis) add(e event) {
 			st = &suState{uid: e.byUID, name: e.byName, first: e.t}
 			a.su[e.byUID] = st
 		}
-		st.count += e.n
+		if e.kind == evSuFail {
+			st.refused += e.n
+		} else {
+			st.count += e.n
+		}
 		st.last = e.t
 	}
+}
+
+// netKey is what failures and logins are counted under: the address
+// itself for IPv4, and the /64 network for IPv6. One IPv6 customer or
+// machine has a whole /64 (or more) to itself, and a guessing tool can use a
+// new address from it for every attempt.
+func netKey(a netip.Addr) netip.Addr {
+	if a.Is6() && !a.IsLoopback() {
+		if p, err := a.Prefix(64); err == nil {
+			return p.Addr()
+		}
+	}
+	return a
+}
+
+// netName shows a netKey: "203.0.113.5", "2001:db8:1:2::/64".
+func netName(k netip.Addr) string {
+	if k.Is6() && !k.IsLoopback() {
+		return k.String() + "/64"
+	}
+	return k.String()
 }
 
 // cgnat is the shared address space of carrier-grade NAT (RFC 6598), which

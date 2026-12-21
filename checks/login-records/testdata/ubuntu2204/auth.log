@@ -1,0 +1,126 @@
+Dec 21 14:01:21 a411536532ac useradd[3599]: new group: name=alice, GID=1000
+Dec 21 14:01:21 a411536532ac useradd[3599]: new user: name=alice, UID=1000, GID=1000, home=/home/alice, shell=/bin/bash, from=none
+Dec 21 14:01:21 a411536532ac chpasswd[3608]: pam_unix(chpasswd:chauthtok): password changed for alice
+Dec 21 14:01:21 a411536532ac chpasswd[3612]: pam_unix(chpasswd:chauthtok): password changed for root
+Dec 21 14:01:21 a411536532ac sshd[3619]: Server listening on 0.0.0.0 port 22.
+Dec 21 14:01:21 a411536532ac sshd[3619]: Server listening on :: port 22.
+Dec 21 14:01:22 a411536532ac sshd[3623]: Invalid user admin from 127.0.0.1 port 51978
+Dec 21 14:01:22 a411536532ac sshd[3623]: pam_unix(sshd:auth): check pass; user unknown
+Dec 21 14:01:22 a411536532ac sshd[3623]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=127.0.0.1 
+Dec 21 14:01:24 a411536532ac sshd[3623]: Failed password for invalid user admin from 127.0.0.1 port 51978 ssh2
+Dec 21 14:01:26 a411536532ac sshd[3623]: Connection closed by invalid user admin 127.0.0.1 port 51978 [preauth]
+Dec 21 14:01:26 a411536532ac sshd[3627]: Invalid user test from 127.0.0.1 port 51982
+Dec 21 14:01:26 a411536532ac sshd[3627]: pam_unix(sshd:auth): check pass; user unknown
+Dec 21 14:01:26 a411536532ac sshd[3627]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=127.0.0.1 
+Dec 21 14:01:28 a411536532ac sshd[3627]: Failed password for invalid user test from 127.0.0.1 port 51982 ssh2
+Dec 21 14:01:29 a411536532ac sshd[3627]: Connection closed by invalid user test 127.0.0.1 port 51982 [preauth]
+Dec 21 14:01:29 a411536532ac sshd[3631]: Invalid user oracle from 127.0.0.1 port 49884
+Dec 21 14:01:29 a411536532ac sshd[3631]: pam_unix(sshd:auth): check pass; user unknown
+Dec 21 14:01:29 a411536532ac sshd[3631]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=127.0.0.1 
+Dec 21 14:01:31 a411536532ac sshd[3631]: Failed password for invalid user oracle from 127.0.0.1 port 49884 ssh2
+Dec 21 14:01:33 a411536532ac sshd[3631]: Connection closed by invalid user oracle 127.0.0.1 port 49884 [preauth]
+Dec 21 14:01:33 a411536532ac sshd[3635]: Invalid user ubuntu from 127.0.0.1 port 49888
+Dec 21 14:01:33 a411536532ac sshd[3635]: pam_unix(sshd:auth): check pass; user unknown
+Dec 21 14:01:33 a411536532ac sshd[3635]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=127.0.0.1 
+Dec 21 14:01:35 a411536532ac sshd[3635]: Failed password for invalid user ubuntu from 127.0.0.1 port 49888 ssh2
+Dec 21 14:01:35 a411536532ac sshd[3635]: Connection closed by invalid user ubuntu 127.0.0.1 port 49888 [preauth]
+Dec 21 14:01:35 a411536532ac sshd[3639]: Invalid user postgres from 127.0.0.1 port 49890
+Dec 21 14:01:35 a411536532ac sshd[3639]: pam_unix(sshd:auth): check pass; user unknown
+Dec 21 14:01:35 a411536532ac sshd[3639]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=127.0.0.1 
+Dec 21 14:01:37 a411536532ac sshd[3639]: Failed password for invalid user postgres from 127.0.0.1 port 49890 ssh2
+Dec 21 14:01:39 a411536532ac sshd[3639]: Connection closed by invalid user postgres 127.0.0.1 port 49890 [preauth]
+Dec 21 14:01:39 a411536532ac sshd[3643]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=127.0.0.1  user=root
+Dec 21 14:01:40 a411536532ac sshd[3643]: Failed password for root from 127.0.0.1 port 49892 ssh2
+Dec 21 14:01:40 a411536532ac sshd[3643]: Connection closed by authenticating user root 127.0.0.1 port 49892 [preauth]
+Dec 21 14:01:41 a411536532ac sshd[3647]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=127.0.0.1  user=root
+Dec 21 14:01:42 a411536532ac sshd[3647]: Failed password for root from 127.0.0.1 port 54852 ssh2
+Dec 21 14:01:42 a411536532ac sshd[3647]: Connection closed by authenticating user root 127.0.0.1 port 54852 [preauth]
+Dec 21 14:01:43 a411536532ac sshd[3651]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=127.0.0.1  user=root
+Dec 21 14:01:44 a411536532ac sshd[3651]: Failed password for root from 127.0.0.1 port 54866 ssh2
+Dec 21 14:01:44 a411536532ac sshd[3651]: Connection closed by authenticating user root 127.0.0.1 port 54866 [preauth]
+Dec 21 14:01:45 a411536532ac sshd[3655]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=127.0.0.1  user=root
+Dec 21 14:01:47 a411536532ac sshd[3655]: Failed password for root from 127.0.0.1 port 54874 ssh2
+Dec 21 14:01:48 a411536532ac sshd[3655]: Connection closed by authenticating user root 127.0.0.1 port 54874 [preauth]
+Dec 21 14:01:48 a411536532ac sshd[3659]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=127.0.0.1  user=root
+Dec 21 14:01:51 a411536532ac sshd[3659]: Failed password for root from 127.0.0.1 port 54880 ssh2
+Dec 21 14:01:52 a411536532ac sshd[3659]: Connection closed by authenticating user root 127.0.0.1 port 54880 [preauth]
+Dec 21 14:01:52 a411536532ac sshd[3663]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=127.0.0.1  user=alice
+Dec 21 14:01:54 a411536532ac sshd[3663]: Failed password for alice from 127.0.0.1 port 58812 ssh2
+Dec 21 14:01:54 a411536532ac sshd[3663]: Connection closed by authenticating user alice 127.0.0.1 port 58812 [preauth]
+Dec 21 14:01:55 a411536532ac sshd[3667]: Accepted password for alice from 127.0.0.1 port 58828 ssh2
+Dec 21 14:01:55 a411536532ac sshd[3667]: pam_unix(sshd:session): session opened for user alice(uid=1000) by (uid=0)
+Dec 21 14:01:55 a411536532ac sshd[3667]: pam_systemd(sshd:session): Failed to connect to system bus: No such file or directory
+Dec 21 14:01:55 a411536532ac sshd[3667]: pam_env(sshd:session): Unable to open env file: /etc/default/locale: No such file or directory
+Dec 21 14:01:55 a411536532ac sshd[3678]: Received disconnect from 127.0.0.1 port 58828:11: disconnected by user
+Dec 21 14:01:55 a411536532ac sshd[3678]: Disconnected from user alice 127.0.0.1 port 58828
+Dec 21 14:01:55 a411536532ac sshd[3667]: pam_unix(sshd:session): session closed for user alice
+Dec 21 14:01:55 a411536532ac sshd[3682]: Accepted password for alice from 127.0.0.1 port 58840 ssh2
+Dec 21 14:01:55 a411536532ac sshd[3682]: pam_unix(sshd:session): session opened for user alice(uid=1000) by (uid=0)
+Dec 21 14:01:55 a411536532ac sshd[3682]: pam_systemd(sshd:session): Failed to connect to system bus: No such file or directory
+Dec 21 14:01:55 a411536532ac sshd[3682]: pam_env(sshd:session): Unable to open env file: /etc/default/locale: No such file or directory
+Dec 21 14:01:55 a411536532ac sshd[3682]: syslogin_perform_logout: logout() returned an error
+Dec 21 14:01:55 a411536532ac sshd[3693]: Received disconnect from 127.0.0.1 port 58840:11: disconnected by user
+Dec 21 14:01:55 a411536532ac sshd[3693]: Disconnected from user alice 127.0.0.1 port 58840
+Dec 21 14:01:55 a411536532ac sshd[3682]: pam_unix(sshd:session): session closed for user alice
+Dec 21 14:01:55 a411536532ac sshd[3697]: Accepted password for root from 127.0.0.1 port 58854 ssh2
+Dec 21 14:01:55 a411536532ac sshd[3697]: pam_unix(sshd:session): session opened for user root(uid=0) by (uid=0)
+Dec 21 14:01:55 a411536532ac sshd[3697]: pam_systemd(sshd:session): Failed to connect to system bus: No such file or directory
+Dec 21 14:01:55 a411536532ac sshd[3697]: pam_env(sshd:session): Unable to open env file: /etc/default/locale: No such file or directory
+Dec 21 14:01:56 a411536532ac sshd[3697]: syslogin_perform_logout: logout() returned an error
+Dec 21 14:01:56 a411536532ac sshd[3697]: Received disconnect from 127.0.0.1 port 58854:11: disconnected by user
+Dec 21 14:01:56 a411536532ac sshd[3697]: Disconnected from user root 127.0.0.1 port 58854
+Dec 21 14:01:56 a411536532ac sshd[3697]: pam_unix(sshd:session): session closed for user root
+Dec 21 14:01:56 a411536532ac sshd[3711]: Accepted password for root from ::1 port 47350 ssh2
+Dec 21 14:01:56 a411536532ac sshd[3711]: pam_unix(sshd:session): session opened for user root(uid=0) by (uid=0)
+Dec 21 14:01:56 a411536532ac sshd[3711]: pam_systemd(sshd:session): Failed to connect to system bus: No such file or directory
+Dec 21 14:01:56 a411536532ac sshd[3711]: pam_env(sshd:session): Unable to open env file: /etc/default/locale: No such file or directory
+Dec 21 14:01:56 a411536532ac sshd[3711]: Received disconnect from ::1 port 47350:11: disconnected by user
+Dec 21 14:01:56 a411536532ac sshd[3711]: Disconnected from user root ::1 port 47350
+Dec 21 14:01:56 a411536532ac sshd[3711]: pam_unix(sshd:session): session closed for user root
+Dec 21 14:01:56 a411536532ac sshd[3725]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=::1  user=root
+Dec 21 14:01:58 a411536532ac sshd[3725]: Failed password for root from ::1 port 47366 ssh2
+Dec 21 14:02:00 a411536532ac sshd[3725]: Connection closed by authenticating user root ::1 port 47366 [preauth]
+Dec 21 14:02:00 a411536532ac sshd[3729]: Invalid user bad user from ::1 port 54286
+Dec 21 14:02:00 a411536532ac sshd[3729]: pam_unix(sshd:auth): check pass; user unknown
+Dec 21 14:02:00 a411536532ac sshd[3729]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=::1 
+Dec 21 14:02:02 a411536532ac sshd[3729]: Failed password for invalid user bad user from ::1 port 54286 ssh2
+Dec 21 14:02:04 a411536532ac sshd[3729]: Connection closed by invalid user bad user ::1 port 54286 [preauth]
+Dec 21 14:02:04 a411536532ac sshd[3738]: Accepted publickey for alice from 127.0.0.1 port 45580 ssh2: ED25519 SHA256:F3t7JXjMJ9kF5+VHfX1E1KygvwDY2TLckqW87qZPcz4
+Dec 21 14:02:04 a411536532ac sshd[3738]: pam_unix(sshd:session): session opened for user alice(uid=1000) by (uid=0)
+Dec 21 14:02:04 a411536532ac sshd[3738]: pam_systemd(sshd:session): Failed to connect to system bus: No such file or directory
+Dec 21 14:02:04 a411536532ac sshd[3738]: pam_env(sshd:session): Unable to open env file: /etc/default/locale: No such file or directory
+Dec 21 14:02:04 a411536532ac sshd[3738]: syslogin_perform_logout: logout() returned an error
+Dec 21 14:02:04 a411536532ac sshd[3749]: Received disconnect from 127.0.0.1 port 45580:11: disconnected by user
+Dec 21 14:02:04 a411536532ac sshd[3749]: Disconnected from user alice 127.0.0.1 port 45580
+Dec 21 14:02:04 a411536532ac sshd[3738]: pam_unix(sshd:session): session closed for user alice
+Dec 21 14:02:04 a411536532ac sshd[3752]: Accepted publickey for root from 127.0.0.1 port 45596 ssh2: ED25519 SHA256:F3t7JXjMJ9kF5+VHfX1E1KygvwDY2TLckqW87qZPcz4
+Dec 21 14:02:04 a411536532ac sshd[3752]: pam_unix(sshd:session): session opened for user root(uid=0) by (uid=0)
+Dec 21 14:02:04 a411536532ac sshd[3752]: pam_systemd(sshd:session): Failed to connect to system bus: No such file or directory
+Dec 21 14:02:04 a411536532ac sshd[3752]: pam_env(sshd:session): Unable to open env file: /etc/default/locale: No such file or directory
+Dec 21 14:02:04 a411536532ac sshd[3752]: Received disconnect from 127.0.0.1 port 45596:11: disconnected by user
+Dec 21 14:02:04 a411536532ac sshd[3752]: Disconnected from user root 127.0.0.1 port 45596
+Dec 21 14:02:04 a411536532ac sshd[3752]: pam_unix(sshd:session): session closed for user root
+Dec 21 14:02:04 a411536532ac sshd[3765]: Connection closed by authenticating user root 127.0.0.1 port 45610 [preauth]
+Dec 21 14:02:04 a411536532ac runuser: pam_unix(runuser:session): session opened for user alice(uid=1000) by (uid=0)
+Dec 21 14:02:04 a411536532ac su: (to root) alice on none
+Dec 21 14:02:04 a411536532ac su: pam_env(su:session): Unable to open env file: /etc/default/locale: No such file or directory
+Dec 21 14:02:04 a411536532ac su: pam_unix(su:session): session opened for user root(uid=0) by (uid=1000)
+Dec 21 14:02:04 a411536532ac su: pam_systemd(su:session): Failed to connect to system bus: No such file or directory
+Dec 21 14:02:04 a411536532ac su: pam_unix(su:session): session closed for user root
+Dec 21 14:02:04 a411536532ac runuser: pam_unix(runuser:session): session closed for user alice
+Dec 21 14:02:04 a411536532ac runuser: pam_unix(runuser:session): session opened for user www-data(uid=33) by (uid=0)
+Dec 21 14:02:05 a411536532ac su: (to root) www-data on none
+Dec 21 14:02:05 a411536532ac su: pam_env(su:session): Unable to open env file: /etc/default/locale: No such file or directory
+Dec 21 14:02:05 a411536532ac su: pam_unix(su:session): session opened for user root(uid=0) by (uid=33)
+Dec 21 14:02:05 a411536532ac su: pam_systemd(su:session): Failed to connect to system bus: No such file or directory
+Dec 21 14:02:05 a411536532ac su: pam_unix(su:session): session closed for user root
+Dec 21 14:02:05 a411536532ac runuser: pam_unix(runuser:session): session closed for user www-data
+Dec 21 14:02:05 a411536532ac runuser: pam_unix(runuser:session): session opened for user alice(uid=1000) by (uid=0)
+Dec 21 14:02:05 a411536532ac su: pam_unix(su:auth): authentication failure; logname= uid=1000 euid=0 tty= ruser=alice rhost=  user=root
+Dec 21 14:02:06 a411536532ac su: FAILED SU (to root) alice on none
+Dec 21 14:02:07 a411536532ac runuser: pam_unix(runuser:session): session closed for user alice
+Dec 21 14:02:07 a411536532ac su: (to alice) root on none
+Dec 21 14:02:07 a411536532ac su: pam_env(su:session): Unable to open env file: /etc/default/locale: No such file or directory
+Dec 21 14:02:07 a411536532ac su: pam_unix(su:session): session opened for user alice(uid=1000) by (uid=0)
+Dec 21 14:02:07 a411536532ac su: pam_systemd(su:session): Failed to connect to system bus: No such file or directory
+Dec 21 14:02:07 a411536532ac su: pam_unix(su:session): session closed for user alice

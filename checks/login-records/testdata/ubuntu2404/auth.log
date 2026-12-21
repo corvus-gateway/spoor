@@ -1,0 +1,115 @@
+2026-12-21T13:54:20.195930+00:00 6765ac16ff1a useradd[3180]: new group: name=alice, GID=1001
+2026-12-21T13:54:20.196262+00:00 6765ac16ff1a useradd[3180]: new user: name=alice, UID=1001, GID=1001, home=/home/alice, shell=/bin/bash, from=none
+2026-12-21T13:54:20.337945+00:00 6765ac16ff1a chpasswd[3189]: pam_unix(chpasswd:chauthtok): password changed for alice
+2026-12-21T13:54:20.382024+00:00 6765ac16ff1a chpasswd[3193]: pam_unix(chpasswd:chauthtok): password changed for root
+2026-12-21T13:54:20.402779+00:00 6765ac16ff1a sshd[3200]: Server listening on 0.0.0.0 port 22.
+2026-12-21T13:54:20.402812+00:00 6765ac16ff1a sshd[3200]: Server listening on :: port 22.
+2026-12-21T13:54:21.542782+00:00 6765ac16ff1a sshd[3204]: Invalid user admin from 127.0.0.1 port 37822
+2026-12-21T13:54:21.563572+00:00 6765ac16ff1a sshd[3204]: pam_unix(sshd:auth): check pass; user unknown
+2026-12-21T13:54:21.563708+00:00 6765ac16ff1a sshd[3204]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=127.0.0.1 
+2026-12-21T13:54:22.936475+00:00 6765ac16ff1a sshd[3204]: Failed password for invalid user admin from 127.0.0.1 port 37822 ssh2
+2026-12-21T13:54:23.258963+00:00 6765ac16ff1a sshd[3204]: Connection closed by invalid user admin 127.0.0.1 port 37822 [preauth]
+2026-12-21T13:54:23.387520+00:00 6765ac16ff1a sshd[3208]: Invalid user test from 127.0.0.1 port 37828
+2026-12-21T13:54:23.391002+00:00 6765ac16ff1a sshd[3208]: pam_unix(sshd:auth): check pass; user unknown
+2026-12-21T13:54:23.391108+00:00 6765ac16ff1a sshd[3208]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=127.0.0.1 
+2026-12-21T13:54:25.375431+00:00 6765ac16ff1a sshd[3208]: Failed password for invalid user test from 127.0.0.1 port 37828 ssh2
+2026-12-21T13:54:25.669146+00:00 6765ac16ff1a sshd[3208]: Connection closed by invalid user test 127.0.0.1 port 37828 [preauth]
+2026-12-21T13:54:25.807157+00:00 6765ac16ff1a sshd[3212]: Invalid user oracle from 127.0.0.1 port 37842
+2026-12-21T13:54:25.810599+00:00 6765ac16ff1a sshd[3212]: pam_unix(sshd:auth): check pass; user unknown
+2026-12-21T13:54:25.810635+00:00 6765ac16ff1a sshd[3212]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=127.0.0.1 
+2026-12-21T13:54:27.734827+00:00 6765ac16ff1a sshd[3212]: Failed password for invalid user oracle from 127.0.0.1 port 37842 ssh2
+2026-12-21T13:54:29.180114+00:00 6765ac16ff1a sshd[3212]: Connection closed by invalid user oracle 127.0.0.1 port 37842 [preauth]
+2026-12-21T13:54:29.386562+00:00 6765ac16ff1a sshd[3216]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=127.0.0.1  user=ubuntu
+2026-12-21T13:54:31.526477+00:00 6765ac16ff1a sshd[3216]: Failed password for ubuntu from 127.0.0.1 port 41380 ssh2
+2026-12-21T13:54:32.927430+00:00 6765ac16ff1a sshd[3216]: Connection closed by authenticating user ubuntu 127.0.0.1 port 41380 [preauth]
+2026-12-21T13:54:33.059877+00:00 6765ac16ff1a sshd[3220]: Invalid user postgres from 127.0.0.1 port 41396
+2026-12-21T13:54:33.065202+00:00 6765ac16ff1a sshd[3220]: pam_unix(sshd:auth): check pass; user unknown
+2026-12-21T13:54:33.065273+00:00 6765ac16ff1a sshd[3220]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=127.0.0.1 
+2026-12-21T13:54:34.418477+00:00 6765ac16ff1a sshd[3220]: Failed password for invalid user postgres from 127.0.0.1 port 41396 ssh2
+2026-12-21T13:54:35.195313+00:00 6765ac16ff1a sshd[3220]: Connection closed by invalid user postgres 127.0.0.1 port 41396 [preauth]
+2026-12-21T13:54:35.386591+00:00 6765ac16ff1a sshd[3224]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=127.0.0.1  user=root
+2026-12-21T13:54:37.351709+00:00 6765ac16ff1a sshd[3224]: Failed password for root from 127.0.0.1 port 41412 ssh2
+2026-12-21T13:54:38.524638+00:00 6765ac16ff1a sshd[3224]: Connection closed by authenticating user root 127.0.0.1 port 41412 [preauth]
+2026-12-21T13:54:38.716030+00:00 6765ac16ff1a sshd[3228]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=127.0.0.1  user=root
+2026-12-21T13:54:41.094199+00:00 6765ac16ff1a sshd[3228]: Failed password for root from 127.0.0.1 port 41414 ssh2
+2026-12-21T13:54:41.858001+00:00 6765ac16ff1a sshd[3228]: Connection closed by authenticating user root 127.0.0.1 port 41414 [preauth]
+2026-12-21T13:54:42.063757+00:00 6765ac16ff1a sshd[3232]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=127.0.0.1  user=root
+2026-12-21T13:54:44.184471+00:00 6765ac16ff1a sshd[3232]: Failed password for root from 127.0.0.1 port 47886 ssh2
+2026-12-21T13:54:45.186912+00:00 6765ac16ff1a sshd[3232]: Connection closed by authenticating user root 127.0.0.1 port 47886 [preauth]
+2026-12-21T13:54:45.375099+00:00 6765ac16ff1a sshd[3236]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=127.0.0.1  user=root
+2026-12-21T13:54:47.380259+00:00 6765ac16ff1a sshd[3236]: Failed password for root from 127.0.0.1 port 47888 ssh2
+2026-12-21T13:54:48.513687+00:00 6765ac16ff1a sshd[3236]: Connection closed by authenticating user root 127.0.0.1 port 47888 [preauth]
+2026-12-21T13:54:48.709421+00:00 6765ac16ff1a sshd[3240]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=127.0.0.1  user=root
+2026-12-21T13:54:51.125686+00:00 6765ac16ff1a sshd[3240]: Failed password for root from 127.0.0.1 port 47904 ssh2
+2026-12-21T13:54:51.847023+00:00 6765ac16ff1a sshd[3240]: Connection closed by authenticating user root 127.0.0.1 port 47904 [preauth]
+2026-12-21T13:54:52.045209+00:00 6765ac16ff1a sshd[3244]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=127.0.0.1  user=alice
+2026-12-21T13:54:53.538521+00:00 6765ac16ff1a sshd[3244]: Failed password for alice from 127.0.0.1 port 47730 ssh2
+2026-12-21T13:54:54.156143+00:00 6765ac16ff1a sshd[3244]: Connection closed by authenticating user alice 127.0.0.1 port 47730 [preauth]
+2026-12-21T13:54:54.372344+00:00 6765ac16ff1a sshd[3248]: Accepted password for alice from 127.0.0.1 port 47746 ssh2
+2026-12-21T13:54:54.375909+00:00 6765ac16ff1a sshd[3248]: pam_unix(sshd:session): session opened for user alice(uid=1001) by alice(uid=0)
+2026-12-21T13:54:54.378844+00:00 6765ac16ff1a sshd[3248]: pam_systemd(sshd:session): Failed to connect to system bus: No such file or directory
+2026-12-21T13:54:54.462286+00:00 6765ac16ff1a sshd[3259]: Received disconnect from 127.0.0.1 port 47746:11: disconnected by user
+2026-12-21T13:54:54.462806+00:00 6765ac16ff1a sshd[3259]: Disconnected from user alice 127.0.0.1 port 47746
+2026-12-21T13:54:54.463745+00:00 6765ac16ff1a sshd[3248]: pam_unix(sshd:session): session closed for user alice
+2026-12-21T13:54:54.736481+00:00 6765ac16ff1a sshd[3263]: Accepted password for alice from 127.0.0.1 port 47762 ssh2
+2026-12-21T13:54:54.737729+00:00 6765ac16ff1a sshd[3263]: pam_unix(sshd:session): session opened for user alice(uid=1001) by alice(uid=0)
+2026-12-21T13:54:54.739054+00:00 6765ac16ff1a sshd[3263]: pam_systemd(sshd:session): Failed to connect to system bus: No such file or directory
+2026-12-21T13:54:54.805947+00:00 6765ac16ff1a sshd[3263]: syslogin_perform_logout: logout() returned an error
+2026-12-21T13:54:54.806438+00:00 6765ac16ff1a sshd[3274]: Received disconnect from 127.0.0.1 port 47762:11: disconnected by user
+2026-12-21T13:54:54.806810+00:00 6765ac16ff1a sshd[3274]: Disconnected from user alice 127.0.0.1 port 47762
+2026-12-21T13:54:54.807690+00:00 6765ac16ff1a sshd[3263]: pam_unix(sshd:session): session closed for user alice
+2026-12-21T13:54:55.048076+00:00 6765ac16ff1a sshd[3278]: Accepted password for root from 127.0.0.1 port 47774 ssh2
+2026-12-21T13:54:55.049906+00:00 6765ac16ff1a sshd[3278]: pam_unix(sshd:session): session opened for user root(uid=0) by root(uid=0)
+2026-12-21T13:54:55.050534+00:00 6765ac16ff1a sshd[3278]: pam_systemd(sshd:session): Failed to connect to system bus: No such file or directory
+2026-12-21T13:54:55.112286+00:00 6765ac16ff1a sshd[3278]: syslogin_perform_logout: logout() returned an error
+2026-12-21T13:54:55.113518+00:00 6765ac16ff1a sshd[3278]: Received disconnect from 127.0.0.1 port 47774:11: disconnected by user
+2026-12-21T13:54:55.113776+00:00 6765ac16ff1a sshd[3278]: Disconnected from user root 127.0.0.1 port 47774
+2026-12-21T13:54:55.114498+00:00 6765ac16ff1a sshd[3278]: pam_unix(sshd:session): session closed for user root
+2026-12-21T13:54:55.339641+00:00 6765ac16ff1a sshd[3292]: Accepted password for root from ::1 port 39646 ssh2
+2026-12-21T13:54:55.342496+00:00 6765ac16ff1a sshd[3292]: pam_unix(sshd:session): session opened for user root(uid=0) by root(uid=0)
+2026-12-21T13:54:55.343006+00:00 6765ac16ff1a sshd[3292]: pam_systemd(sshd:session): Failed to connect to system bus: No such file or directory
+2026-12-21T13:54:55.405890+00:00 6765ac16ff1a sshd[3292]: Received disconnect from ::1 port 39646:11: disconnected by user
+2026-12-21T13:54:55.406171+00:00 6765ac16ff1a sshd[3292]: Disconnected from user root ::1 port 39646
+2026-12-21T13:54:55.406263+00:00 6765ac16ff1a sshd[3292]: pam_unix(sshd:session): session closed for user root
+2026-12-21T13:54:55.611764+00:00 6765ac16ff1a sshd[3306]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=::1  user=root
+2026-12-21T13:54:57.987397+00:00 6765ac16ff1a sshd[3306]: Failed password for root from ::1 port 39656 ssh2
+2026-12-21T13:54:58.745463+00:00 6765ac16ff1a sshd[3306]: Connection closed by authenticating user root ::1 port 39656 [preauth]
+2026-12-21T13:54:58.870982+00:00 6765ac16ff1a sshd[3310]: Invalid user bad user from ::1 port 39658
+2026-12-21T13:54:58.875457+00:00 6765ac16ff1a sshd[3310]: pam_unix(sshd:auth): check pass; user unknown
+2026-12-21T13:54:58.875768+00:00 6765ac16ff1a sshd[3310]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=::1 
+2026-12-21T13:55:00.665035+00:00 6765ac16ff1a sshd[3310]: Failed password for invalid user bad user from ::1 port 39658 ssh2
+2026-12-21T13:55:01.702417+00:00 6765ac16ff1a sshd[3310]: Connection closed by invalid user bad user ::1 port 39658 [preauth]
+2026-12-21T13:55:01.892392+00:00 6765ac16ff1a sshd[3319]: Accepted publickey for alice from 127.0.0.1 port 32930 ssh2: ED25519 SHA256:gcIWnUqvHh7jI33oWDNymi08klUi6Ft0yJjAjZaCL6o
+2026-12-21T13:55:01.895122+00:00 6765ac16ff1a sshd[3319]: pam_unix(sshd:session): session opened for user alice(uid=1001) by alice(uid=0)
+2026-12-21T13:55:01.895465+00:00 6765ac16ff1a sshd[3319]: pam_systemd(sshd:session): Failed to connect to system bus: No such file or directory
+2026-12-21T13:55:01.967192+00:00 6765ac16ff1a sshd[3319]: syslogin_perform_logout: logout() returned an error
+2026-12-21T13:55:01.968252+00:00 6765ac16ff1a sshd[3330]: Received disconnect from 127.0.0.1 port 32930:11: disconnected by user
+2026-12-21T13:55:01.968651+00:00 6765ac16ff1a sshd[3330]: Disconnected from user alice 127.0.0.1 port 32930
+2026-12-21T13:55:01.969705+00:00 6765ac16ff1a sshd[3319]: pam_unix(sshd:session): session closed for user alice
+2026-12-21T13:55:02.140725+00:00 6765ac16ff1a sshd[3333]: Accepted publickey for root from 127.0.0.1 port 32940 ssh2: ED25519 SHA256:gcIWnUqvHh7jI33oWDNymi08klUi6Ft0yJjAjZaCL6o
+2026-12-21T13:55:02.143823+00:00 6765ac16ff1a sshd[3333]: pam_unix(sshd:session): session opened for user root(uid=0) by root(uid=0)
+2026-12-21T13:55:02.144111+00:00 6765ac16ff1a sshd[3333]: pam_systemd(sshd:session): Failed to connect to system bus: No such file or directory
+2026-12-21T13:55:02.216708+00:00 6765ac16ff1a sshd[3333]: Received disconnect from 127.0.0.1 port 32940:11: disconnected by user
+2026-12-21T13:55:02.217062+00:00 6765ac16ff1a sshd[3333]: Disconnected from user root 127.0.0.1 port 32940
+2026-12-21T13:55:02.217180+00:00 6765ac16ff1a sshd[3333]: pam_unix(sshd:session): session closed for user root
+2026-12-21T13:55:02.365718+00:00 6765ac16ff1a sshd[3346]: Connection closed by authenticating user root 127.0.0.1 port 32942 [preauth]
+2026-12-21T13:55:02.375057+00:00 6765ac16ff1a runuser: pam_unix(runuser:session): session opened for user alice(uid=1001) by (uid=0)
+2026-12-21T13:55:02.480912+00:00 6765ac16ff1a su[3351]: (to root) alice on none
+2026-12-21T13:55:02.481436+00:00 6765ac16ff1a su[3351]: pam_unix(su:session): session opened for user root(uid=0) by (uid=1001)
+2026-12-21T13:55:02.481760+00:00 6765ac16ff1a su[3351]: pam_systemd(su:session): Failed to connect to system bus: No such file or directory
+2026-12-21T13:55:02.484977+00:00 6765ac16ff1a su[3351]: pam_unix(su:session): session closed for user root
+2026-12-21T13:55:02.486330+00:00 6765ac16ff1a runuser: pam_unix(runuser:session): session closed for user alice
+2026-12-21T13:55:02.490935+00:00 6765ac16ff1a runuser: pam_unix(runuser:session): session opened for user www-data(uid=33) by (uid=0)
+2026-12-21T13:55:02.566028+00:00 6765ac16ff1a su[3356]: (to root) www-data on none
+2026-12-21T13:55:02.566514+00:00 6765ac16ff1a su[3356]: pam_unix(su:session): session opened for user root(uid=0) by (uid=33)
+2026-12-21T13:55:02.566823+00:00 6765ac16ff1a su[3356]: pam_systemd(su:session): Failed to connect to system bus: No such file or directory
+2026-12-21T13:55:02.570255+00:00 6765ac16ff1a su[3356]: pam_unix(su:session): session closed for user root
+2026-12-21T13:55:02.571542+00:00 6765ac16ff1a runuser: pam_unix(runuser:session): session closed for user www-data
+2026-12-21T13:55:02.576145+00:00 6765ac16ff1a runuser: pam_unix(runuser:session): session opened for user alice(uid=1001) by (uid=0)
+2026-12-21T13:55:02.642585+00:00 6765ac16ff1a su: pam_unix(su:auth): authentication failure; logname= uid=1001 euid=0 tty= ruser=alice rhost=  user=root
+2026-12-21T13:55:04.979292+00:00 6765ac16ff1a su[3361]: FAILED SU (to root) alice on none
+2026-12-21T13:55:05.982481+00:00 6765ac16ff1a runuser: pam_unix(runuser:session): session closed for user alice
+2026-12-21T13:55:05.991261+00:00 6765ac16ff1a su[3362]: (to alice) root on none
+2026-12-21T13:55:05.993011+00:00 6765ac16ff1a su[3362]: pam_unix(su:session): session opened for user alice(uid=1001) by (uid=0)
+2026-12-21T13:55:05.993254+00:00 6765ac16ff1a su[3362]: pam_systemd(su:session): Failed to connect to system bus: No such file or directory
+2026-12-21T13:55:05.997555+00:00 6765ac16ff1a su[3362]: pam_unix(su:session): session closed for user alice

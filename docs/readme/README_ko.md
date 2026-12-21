@@ -90,7 +90,8 @@ spoor는 서버를 직접 운영하지만 보안 전문가는 아닌 분들을 �
 ## 주요 기능
 
 **첫 점검**
-- 침입자가 머무르는 데 쓰는 곳을 살피는 23가지 검사, [MITRE ATT&CK](https://attack.mitre.org/matrices/enterprise/linux/) 기법에 대응([목록](#검사-목록))
+- 침입자가 머무르는 데 쓰는 곳을 살피는 27가지 검사, [MITRE ATT&CK](https://attack.mitre.org/matrices/enterprise/linux/) 기법에 대응([목록](#검사-목록))
+- 흔한 침입 경로 두 가지(열려 있는 Redis 서버와 Docker API)와 침입 뒤에 남는 것도 살핍니다: `/tmp`와 `/dev/shm`에 놓인 프로그램, `chattr +i`로 잠근 파일
 - 첫 실행부터 동작: 미리 찍어 둔 스냅숏이 아니라 패키지 DB(dpkg 또는 rpm)와 시스템 파일을 비교합니다
 - 네 가지 등급(알려진 악성, 의심, 확인 필요, 정보). 항목마다 흔적일 수 있는 **이유**, 직접 **확인하는 명령**, **정상인 경우**를 알려 줍니다
 - 스크립트용 종료 코드: `0` 찾은 것 없음, `1` 확인 필요, `2` 의심 또는 알려진 악성, `3` 오류
@@ -102,7 +103,7 @@ spoor는 서버를 직접 운영하지만 보안 전문가는 아닌 분들을 �
 
 **감시 모드와 알림**
 - `spoor enable`이 systemd 서비스와 매일 도는 타이머를 설치합니다(systemd가 없으면 cron 항목)
-- 계정, cron, systemd, SSH, sudo, PAM, 프리로드 변화는 약 2초 안에(inotify), 프로세스, 포트, 커널 모듈은 1분마다 확인합니다
+- 계정, cron, systemd, SSH, sudo, PAM, 프리로드, Redis, Docker 변화는 약 2초 안에(inotify), 프로세스, 포트, 커널 모듈은 1분마다 확인합니다
 - **새** 항목을 메일, Telegram, Discord, Slack, ntfy, 웹훅으로 알리고, 시스템 로그에는 항상 남깁니다
 - apt, dnf, yum, rpm의 패키지 업데이트로는 알림이 가지 않고, 감시기가 멈추면 알림이 갑니다
 
@@ -264,9 +265,9 @@ sudo spoor uninstall          # 서비스, 설정, 기준값 삭제
 
 | 대상 | 확인 주기 |
 |---|---|
-| 계정, cron, systemd 유닛, SSH 키와 설정, sudoers, PAM, 프리로드, init 스크립트, 셸 시작 파일, 사용자 자동 시작 | 바뀐 뒤 약 2초 안에(inotify) |
+| 계정, cron, systemd 유닛, SSH 키와 설정, sudoers, PAM, 프리로드, init 스크립트, 셸 시작 파일, 사용자 자동 시작, Redis 흔적, Docker 설정과 컨테이너, 잠긴 파일 | 바뀐 뒤 약 2초 안에(inotify) |
 | 프로세스, 열린 포트, 외부 연결, 커널 모듈 | 1분마다(`--quick-interval`) |
-| 패키지 파일 해시, SUID 파일, 패키지에 속하지 않은 프로그램, 웹셸, 알려진 악성코드 | 매일 전체 점검 |
+| 패키지 파일 해시, SUID 파일, 패키지에 속하지 않은 프로그램, 웹셸, 알려진 악성코드, 임시 디렉터리의 프로그램 | 매일 전체 점검 |
 
 채널: `mail:ADDR`, `telegram:TOKEN@CHAT`, `discord:URL`, `slack:URL`, `ntfy:TOPIC`,
 `webhook:URL`. 시스템 로그에는 항상 모든 알림이 남습니다([docs/notify.md](../notify.md), 영어).
@@ -283,6 +284,8 @@ sudo spoor uninstall          # 서비스, 설정, 기준값 삭제
 | [accounts](../../checks/accounts/README.md) | 추가된 UID 0 계정, 빈 비밀번호, 새 로그인 계정 | T1136 | 정보 – 의심 |
 | [cron](../../checks/cron/README.md) | 내려받아 실행하는 cron 작업, base64 페이로드, 임시 경로의 프로그램 | T1053.003 | 정보 – 의심 |
 | [deleted-exe](../../checks/deleted-exe/README.md) | 지워진 파일이나 메모리에서 실행 중인 프로세스(실행 중인 시스템만) | T1070.004 | 확인 필요 – 알려진 악성 |
+| [docker-abuse](../../checks/docker-abuse/README.md) | 네트워크에 열린 Docker API, 서버를 쥐고 있는 컨테이너(서버 디스크, Docker 소켓, privileged 모드)나 드로퍼·채굴 명령으로 시작된 컨테이너 | T1610, T1611, T1133 | 정보 – 의심 |
+| [file-attrs](../../checks/file-attrs/README.md) | 침입자가 흔적을 지키려는 곳에서 `chattr +i`/`+a`로 잠긴 파일, 없어지거나 바뀌거나 이름이 바뀐 `chattr`·`lsattr` | T1222.002, T1562.001 | 정보 – 의심 |
 | [hidden-proc](../../checks/hidden-proc/README.md) | 프로세스 목록에서 숨겨진 프로세스(실행 중인 시스템만) | T1014 | 의심 – 알려진 악성 |
 | [init-scripts](../../checks/init-scripts/README.md) | `rc.local`과 SysV init 스크립트 | T1037.004 | 정보 – 의심 |
 | [kernel-modules](../../checks/kernel-modules/README.md) | 로드된 커널 모듈과 모듈 로드 설정 | T1547.006, T1014 | 정보 – 알려진 악성 |
@@ -294,12 +297,14 @@ sudo spoor uninstall          # 서비스, 설정, 기준값 삭제
 | [pkg-tampered](../../checks/pkg-tampered/README.md) | 기록된 해시와 달라진 패키지 파일 | T1554 | 의심 – 알려진 악성 |
 | [pkg-unowned](../../checks/pkg-unowned/README.md) | 어떤 패키지도 설치하지 않은 시스템 경로의 프로그램 | T1036 | 정보 – 알려진 악성 |
 | [proc-location](../../checks/proc-location/README.md) | 임시·숨김 디렉터리에서 실행 중인 프로세스(실행 중인 시스템만) | T1036.005 | 확인 필요 – 의심 |
+| [redis-abuse](../../checks/redis-abuse/README.md) | Redis 서버가 파일을 쓰게 만든 흔적: cron 작업이나 SSH 키 자리에 놓인 데이터베이스 덤프, 그곳을 가리키는 설정, 이상한 모듈 | T1190, T1053.003, T1098.004 | 확인 필요 – 의심 |
 | [shell-init](../../checks/shell-init/README.md) | 셸 시작 파일(`.bashrc`, `/etc/profile.d` 등) | T1546.004 | 정보 – 의심 |
 | [ssh-keys](../../checks/ssh-keys/README.md) | 모든 계정의 SSH `authorized_keys` | T1098.004 | 정보 – 의심 |
 | [sshd-config](../../checks/sshd-config/README.md) | SSH 서버 설정 | T1098.004 | 정보 – 의심 |
 | [sudoers](../../checks/sudoers/README.md) | sudo 규칙 | T1548.003 | 정보 – 의심 |
 | [suid](../../checks/suid/README.md) | SUID/SGID 프로그램과 파일 capability | T1548.001 | 정보 – 알려진 악성 |
 | [systemd-units](../../checks/systemd-units/README.md) | 시스템 전체 systemd 서비스, 타이머, drop-in | T1543.002, T1053.006 | 정보 – 의심 |
+| [temp-files](../../checks/temp-files/README.md) | `/tmp`, `/var/tmp`, `/dev/shm`, `/dev`에 놓인 프로그램, 드로퍼 스크립트, 채굴 설정 | T1036.005, T1564.001, T1105 | 확인 필요 – 알려진 악성 |
 | [user-autostart](../../checks/user-autostart/README.md) | 사용자별 systemd 유닛과 데스크톱 자동 시작 항목 | T1543.002, T1547.013 | 정보 – 의심 |
 | [webshell](../../checks/webshell/README.md) | 웹 루트의 웹셸 | T1505.003 | 확인 필요 – 의심 |
 | [writable-exec](../../checks/writable-exec/README.md) | root가 자동으로 실행하는데 일반 사용자가 바꿀 수 있는 프로그램과 스크립트 | T1574.010, T1574.005 | 정보 – 의심 |
@@ -317,7 +322,7 @@ sudo spoor scan --sarif > spoor.sarif     # SARIF 2.1.0, 코드 스캐닝 대시
 종료 코드는 텍스트 출력과 같습니다. 필드 설명: [docs/output.md](../output.md)(영어).
 
 커널이 장악되었을 수 있다면 그 디스크(또는 스냅숏)를 다른 리눅스 컴퓨터에 읽기 전용으로
-마운트하고 거기서 점검하세요. 실행 중인 시스템이 필요한 검사는 건너뛰고 23개 중 18개가
+마운트하고 거기서 점검하세요. 실행 중인 시스템이 필요한 검사는 건너뛰고 27개 중 22개가
 실행됩니다.
 
 ```sh

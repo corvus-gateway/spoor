@@ -80,9 +80,9 @@ the files without writing them.
 
 | How | Checks | Delay |
 | --- | --- | --- |
-| inotify on each check's watch paths | accounts, cron, systemd units, SSH keys and sshd settings, sudoers, PAM, ld.so.preload, init scripts, shell start files, user autostart | about 2 seconds |
+| inotify on each check's watch paths | accounts, cron, systemd units, SSH keys and sshd settings, sudoers, PAM, ld.so.preload, init scripts, shell start files, user autostart, Redis traces (cron and SSH key places, Redis settings), Docker settings and container records, locked files in cron, SSH key and start-up places | about 2 seconds |
 | every `--quick-interval` | processes from odd places or deleted files, hidden processes, listening ports, outbound connections, kernel modules | 1 minute (a check that needs much CPU, such as probing every possible PID for hidden processes, runs less often, at most every 15 minutes, so watching stays under 1% CPU) |
-| daily timer | everything, including package file hashes, SUID files, unowned files, web shells and known malware | next daily run |
+| daily timer | everything, including package file hashes, SUID files, unowned files, web shells, known malware and programs in temporary directories | next daily run |
 
 Watch paths that start with `~/` are expanded for every home directory. spoor
 watches parent directories too, so it notices files that do not exist yet. New

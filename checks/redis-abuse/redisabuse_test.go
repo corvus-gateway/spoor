@@ -89,6 +89,10 @@ func TestDumpAsCrontab(t *testing.T) {
 		if f.Evidence["header"] != "REDIS0010" || f.Evidence["redis_version"] != "7.0.15" {
 			t.Errorf("%s: header or version missing: %q", p, f.Evidence)
 		}
+		// The cron check reports the same line: the text must tie the two together.
+		if !strings.Contains(f.Reason, "A cron finding about this file is about that same line") {
+			t.Errorf("%s: no pointer to the cron check's finding: %q", p, f.Reason)
+		}
 		if !strings.Contains(f.Evidence["ssh_key"], "ssh-ed25519 AAAAC3") {
 			t.Errorf("%s: key not shown: %q", p, f.Evidence)
 		}

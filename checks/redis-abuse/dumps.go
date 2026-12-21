@@ -215,6 +215,15 @@ func (r *run) dumpFinding(p string, kind placeKind, info rdbInfo, pl payload) {
 	if len(found) > 0 {
 		f.Reason += " Found between the binary parts: " + strings.Join(found, ", ") + "."
 	}
+	// The cron and ssh-keys checks read the same file and report the line
+	// or key by what it does. Say that the findings belong together, so a
+	// reader does not take them for two separate break-ins.
+	switch {
+	case kind == placeCron && pl.Cron != "":
+		f.Reason += " A cron finding about this file is about that same line; this one says how the line got there."
+	case kind == placeSSH && pl.Key != "":
+		f.Reason += " An ssh-keys finding about this file is about that same key; this one says how the key got there."
+	}
 	if st, err := r.ctx.Root.Stat(p); err == nil {
 		f.Evidence["size"] = strconv.FormatInt(st.Size(), 10)
 		f.Evidence["modified"] = st.ModTime().UTC().Format("2006-01-02 15:04 UTC")

@@ -92,7 +92,8 @@ positive report makes spoor better.
 ## Features
 
 **First scan**
-- 23 checks of the places intruders use to stay in, mapped to [MITRE ATT&CK](https://attack.mitre.org/matrices/enterprise/linux/) ([list](#checks))
+- 27 checks of the places intruders use to stay in, mapped to [MITRE ATT&CK](https://attack.mitre.org/matrices/enterprise/linux/) ([list](#checks))
+- Also looks at two common ways in, a Redis server and a Docker API left open, and at what a break-in leaves lying around: programs in `/tmp` and `/dev/shm`, files locked with `chattr +i`
 - Works on the first run: system files are compared with the package database (dpkg or rpm), not with a snapshot you had to take earlier
 - Four grades (Known malicious, Suspicious, Needs review, Info); each finding says **why** it may be a trace, **a command to check** it yourself and **when it is normal**
 - Exit codes for scripts: `0` nothing found, `1` needs review, `2` suspicious or known malicious, `3` error
@@ -104,7 +105,7 @@ positive report makes spoor better.
 
 **Watch mode and alerts**
 - `spoor enable` installs a systemd service and a daily timer (or a cron entry without systemd)
-- Account, cron, systemd, SSH, sudo, PAM and preload changes are checked within about 2 seconds (inotify); processes, ports and kernel modules every minute
+- Account, cron, systemd, SSH, sudo, PAM, preload, Redis and Docker changes are checked within about 2 seconds (inotify); processes, ports and kernel modules every minute
 - Alerts about **new** findings by mail, Telegram, Discord, Slack, ntfy or webhook, and always to the system log
 - Package updates by apt, dnf, yum or rpm do not cause alerts; a stopped watcher does
 
@@ -270,9 +271,9 @@ files `enable` would write.
 
 | What | How often |
 |---|---|
-| Accounts, cron, systemd units, SSH keys and settings, sudoers, PAM, preload, init scripts, shell start files, user autostart | within about 2 seconds of a change (inotify) |
+| Accounts, cron, systemd units, SSH keys and settings, sudoers, PAM, preload, init scripts, shell start files, user autostart, Redis traces, Docker settings and containers, locked files | within about 2 seconds of a change (inotify) |
 | Processes, listening ports, outbound connections, kernel modules | every minute (`--quick-interval`) |
-| Package file hashes, SUID files, unowned programs, web shells, known malware | daily full scan |
+| Package file hashes, SUID files, unowned programs, web shells, known malware, programs in temporary directories | daily full scan |
 
 Channels: `mail:ADDR`, `telegram:TOKEN@CHAT`, `discord:URL`, `slack:URL`, `ntfy:TOPIC`,
 `webhook:URL`; the system log always gets every alert ([docs/notify.md](docs/notify.md)).
@@ -289,6 +290,8 @@ false positives and how to verify by hand ([overview](docs/checks.md)).
 | [accounts](checks/accounts/README.md) | Extra UID 0 accounts, empty passwords, new login accounts | T1136 | Info – Suspicious |
 | [cron](checks/cron/README.md) | Cron jobs that download and run code, base64 payloads, programs in temp paths | T1053.003 | Info – Suspicious |
 | [deleted-exe](checks/deleted-exe/README.md) | Processes running from a deleted file or from memory (live only) | T1070.004 | Review – Malicious |
+| [docker-abuse](checks/docker-abuse/README.md) | Docker API open to the network, containers that hold the server (its disk, the Docker socket, privileged mode) or were started with a dropper or miner command | T1610, T1611, T1133 | Info – Suspicious |
+| [file-attrs](checks/file-attrs/README.md) | Files locked with `chattr +i`/`+a` where intruders protect their traces; `chattr` or `lsattr` missing, replaced or renamed | T1222.002, T1562.001 | Info – Suspicious |
 | [hidden-proc](checks/hidden-proc/README.md) | Processes hidden from the process list (live only) | T1014 | Suspicious – Malicious |
 | [init-scripts](checks/init-scripts/README.md) | `rc.local` and SysV init scripts | T1037.004 | Info – Suspicious |
 | [kernel-modules](checks/kernel-modules/README.md) | Loaded kernel modules and module load configuration | T1547.006, T1014 | Info – Malicious |
@@ -300,12 +303,14 @@ false positives and how to verify by hand ([overview](docs/checks.md)).
 | [pkg-tampered](checks/pkg-tampered/README.md) | Package files changed from their recorded hash | T1554 | Suspicious – Malicious |
 | [pkg-unowned](checks/pkg-unowned/README.md) | Programs in system paths that no package installed | T1036 | Info – Malicious |
 | [proc-location](checks/proc-location/README.md) | Processes running from temporary or hidden directories (live only) | T1036.005 | Review – Suspicious |
+| [redis-abuse](checks/redis-abuse/README.md) | Traces of a Redis server made to write files: a database dump where a cron job or SSH key belongs, settings that point there, odd modules | T1190, T1053.003, T1098.004 | Review – Suspicious |
 | [shell-init](checks/shell-init/README.md) | Shell startup files (`.bashrc`, `/etc/profile.d`, ...) | T1546.004 | Info – Suspicious |
 | [ssh-keys](checks/ssh-keys/README.md) | SSH `authorized_keys` of every account | T1098.004 | Info – Suspicious |
 | [sshd-config](checks/sshd-config/README.md) | SSH server settings | T1098.004 | Info – Suspicious |
 | [sudoers](checks/sudoers/README.md) | sudo rules | T1548.003 | Info – Suspicious |
 | [suid](checks/suid/README.md) | SUID/SGID programs and file capabilities | T1548.001 | Info – Malicious |
 | [systemd-units](checks/systemd-units/README.md) | System-wide systemd services, timers and drop-ins | T1543.002, T1053.006 | Info – Suspicious |
+| [temp-files](checks/temp-files/README.md) | Programs, dropper scripts and miner settings lying in `/tmp`, `/var/tmp`, `/dev/shm` and `/dev` | T1036.005, T1564.001, T1105 | Review – Malicious |
 | [user-autostart](checks/user-autostart/README.md) | Per-user systemd units and desktop autostart entries | T1543.002, T1547.013 | Info – Suspicious |
 | [webshell](checks/webshell/README.md) | Web shells in web roots | T1505.003 | Review – Suspicious |
 | [writable-exec](checks/writable-exec/README.md) | Programs and scripts root runs automatically that a non-root user can change | T1574.010, T1574.005 | Info – Suspicious |
@@ -323,7 +328,7 @@ sudo spoor scan --sarif > spoor.sarif     # SARIF 2.1.0, for code scanning dashb
 The exit code is the same as for text output. Fields: [docs/output.md](docs/output.md).
 
 If the kernel may be compromised, mount the disk (or a snapshot) read-only on another Linux
-machine and scan it there. Live-only checks are skipped; 18 of 23 run.
+machine and scan it there. Live-only checks are skipped; 22 of 27 run.
 
 ```sh
 sudo mount -o ro /dev/sdb1 /mnt/suspect

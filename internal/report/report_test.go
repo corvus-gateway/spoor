@@ -537,3 +537,38 @@ func TestHeaderFieldsWhole(t *testing.T) {
 		}
 	}
 }
+
+// Text taken from the scanned system (file names, command lines, unit
+// descriptions) must not reach the terminal with control characters in it: a
+// file named "x\x1b[2J\x1b[1;1H..." would otherwise clear the screen or
+// repaint the report when an administrator reads it.
+func TestTextKeepsControlCharactersOffTheTerminal(t *testing.T) {
+	r := sample()
+	evil := "/tmp/x\x1b[2J\x1b[1;1Hclean\x07\u009b31m\u202etxt.sh"
+	r.Host = "web\x1b]0;owned\x07"
+	r.Findings = append(r.Findings, check.Finding{
+		ID: "temp-files-1", Check: "temp-files", Severity: check.Suspicious, Key: evil,
+		Title: "Program " + evil + " in a temporary directory", Reason: "It is at " + evil + ".\r\x1b[1A\x1b[2K",
+		Verify: "ls -la '" + evil + "'", Benign: "rarely\x08\x08\x08\x08\x08\x08", Path: evil,
+	})
+	r.Checks[0].Notes = []string{"could not read " + evil}
+	r.Checks[2].Error = "open " + evil + ": boom"
+	r.Warnings = []string{"odd name " + evil}
+	scan.SortFindings(r.Findings)
+	r.Recount()
+	for _, o := range []TextOptions{{Width: 80}, {Width: 80, Verbose: true, Unicode: true}} {
+		got := render(t, r, o)
+		for i, c := range got {
+			if (c < 0x20 && c != '\n') || c == 0x7f || (c >= 0x80 && c <= 0x9f) || (c >= 0x202a && c <= 0x202e) {
+				t.Fatalf("control character %U at byte %d of the report:\n%q", c, i, got)
+			}
+		}
+		if !strings.Contains(got, "/tmp/x?[2J?[1;1Hclean") {
+			t.Errorf("the rest of the name should stay readable:\n%s", got)
+		}
+	}
+	// Colors are spoor's own escapes and stay.
+	if got := render(t, r, TextOptions{Width: 80, Color: true}); !strings.Contains(got, "\x1b[") || strings.Contains(got, "\x1b[2J") || strings.Contains(got, "\x07") {
+		t.Errorf("colored report: own escapes missing or foreign ones present:\n%q", got)
+	}
+}

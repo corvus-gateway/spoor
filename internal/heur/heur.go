@@ -39,13 +39,15 @@ type rule struct {
 	re    *regexp.Regexp
 }
 
+// A shell or interpreter after a pipe may be given with its path
+// ("| /bin/sh", "| /usr/bin/python3"); droppers write it both ways.
 var rules = []rule{
 	{"download-exec", Strong, "downloads a script and runs it immediately",
-		regexp.MustCompile(`(?i)\b(curl|wget|fetch|tftp)\b[^|;&\n]*\|\s*(sudo\s+)?(ba|da|z|k)?sh\b|\b(curl|wget)\b[^\n]*\|\s*(python[0-9.]*|perl|php|ruby)\b|(ba|da|z)?sh\s+(-c\s+)?["']?\$\(\s*(curl|wget)\b|(ba|z)?sh\s*<\s*\(\s*(curl|wget)\b`)},
+		regexp.MustCompile(`(?i)\b(curl|wget|fetch|tftp)\b[^|;&\n]*\|\s*(sudo\s+)?(/[a-z/]*bin/)?(ba|da|z|k)?sh\b|\b(curl|wget)\b[^\n]*\|\s*(/[a-z/]*bin/)?(python[0-9.]*|perl|php|ruby)\b|(ba|da|z)?sh\s+(-c\s+)?["']?\$\(\s*(curl|wget)\b|(ba|z)?sh\s*<\s*\(\s*(curl|wget)\b`)},
 	{"download-tmp-exec", Strong, "downloads a file into a temporary directory and runs it",
 		regexp.MustCompile(`(?i)\b(curl|wget)\b[^\n]*(-o|-O|--output|>)\s*["']?/(tmp|var/tmp|dev/shm)/[^\n]*(;|&&|\|\|)\s*[^\n]*(chmod\s+[+0-7]*x|/(tmp|var/tmp|dev/shm)/)`)},
 	{"base64-exec", Strong, "decodes a hidden (base64) payload and runs it",
-		regexp.MustCompile(`(?i)base64\s+(-d|--decode|-D)\b[^\n]*\|\s*(sudo\s+)?((ba|da|z)?sh|python[0-9.]*|perl|php)\b|(echo|printf)\s+["']?[A-Za-z0-9+/]{40,}={0,2}["']?\s*\|\s*base64|\b(exec|eval)\s*\(?\s*["'$(]*[^\n]*b64decode|eval\s*\(?\s*base64_decode`)},
+		regexp.MustCompile(`(?i)base64\s+(-d|--decode|-D)\b[^\n]*\|\s*(sudo\s+)?(/[a-z/]*bin/)?((ba|da|z)?sh|python[0-9.]*|perl|php)\b|(echo|printf)\s+["']?[A-Za-z0-9+/]{40,}={0,2}["']?\s*\|\s*base64|\b(exec|eval)\s*\(?\s*["'$(]*[^\n]*b64decode|eval\s*\(?\s*base64_decode`)},
 	{"reverse-shell", Strong, "opens a remote shell to another machine (reverse shell)",
 		regexp.MustCompile(`(?i)/dev/(tcp|udp)/[^/\s]+/[0-9]+|\b(nc|ncat|netcat)\b[^\n]*\s-[a-z]*e\s|\bsocat\b[^\n]*exec:|\bmkfifo\b[^\n]*\b(nc|ncat|netcat|telnet)\b|\bpython[0-9.]*\s+-c\s+["'][^\n]*socket[^\n]*(subprocess|pty|dup2)|\bperl\s+-e\s+["'][^\n]*socket[^\n]*(exec|open)|\bphp\s+-r\s+["'][^\n]*fsockopen|\bruby\s+-rsocket\b`)},
 	{"miner", Strong, "mentions a cryptocurrency miner",

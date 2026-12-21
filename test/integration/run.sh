@@ -238,6 +238,8 @@ ssh-keys|suspicious|@svckeys|key for a service account
 sshd-config|suspicious|/tmp/.ssh-keys|AuthorizedKeysFile in /tmp
 cron|suspicious|/etc/cron.d/sysupdate|cron.d job curl | sh
 cron|suspicious|@usercron|user crontab @reboot /dev/shm program
+redis-abuse|suspicious|@rediscron|Redis database dump saved as the crontab of root
+redis-abuse|suspicious|/etc/redis/redis.conf|redis.conf saving the database as authorized_keys
 systemd-units|suspicious|dbus-helper.service|enabled unit running /tmp program
 user-autostart|suspicious|/home/guestx/.config/systemd/user|user unit with reverse shell
 shell-init|suspicious|/root/.bashrc|.bashrc reverse shell

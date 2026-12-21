@@ -425,3 +425,36 @@ func TestCloudInitStub(t *testing.T) {
 		})
 	}
 }
+
+// A Redis database dump saved as root's authorized_keys (the usual way in
+// through a Redis server without a password): binary data with the
+// attacker's key between newlines. sshd accepts that key; the check must
+// list it, and no byte of the binary parts may reach a title or evidence.
+func TestRedisDumpAsAuthorizedKeys(t *testing.T) {
+	dump := "REDIS0011\xfa\x09redis-ver\x067.0.15\xfa\x0aredis-bits\xc0\x40\xfe\x00\xfb\x01\x00\x00\x01k\x40\x62" +
+		"\n\n" + keyEd + "\n\n" +
+		"\x00\x1b[2J\x9b junk\n\xff\x24\x7f\xd4\x87\x29\x0d\xe1\x28"
+	fs := checktest.NewFS(t)
+	fs.File("/etc/passwd", passwd, 0o644)
+	fs.File("/root/.ssh/authorized_keys", dump, 0o600)
+	got := checktest.Run(t, Check{}, fs.Context())
+	if len(checktest.Find(got, fpEd)) == 0 {
+		t.Errorf("the key inside the dump is not listed; got:\n%s", checktest.Dump(got))
+	}
+	if len(got) < 3 {
+		t.Errorf("want the binary lines reported as unreadable; got:\n%s", checktest.Dump(got))
+	}
+	for _, f := range got {
+		shown := []string{f.Title, f.Reason, f.Verify, f.Benign}
+		for _, v := range f.Evidence {
+			shown = append(shown, v)
+		}
+		for _, s := range shown {
+			for _, c := range s {
+				if c < 0x20 || c == 0x7f || (c >= 0x80 && c < 0xa0) {
+					t.Errorf("control character %U in %q (finding %s)", c, s, f.Key)
+				}
+			}
+		}
+	}
+}

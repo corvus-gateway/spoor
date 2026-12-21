@@ -69,6 +69,9 @@ var cgiExt = map[string]bool{".pl": true, ".py": true, ".sh": true, ".cgi": true
 // packages, which a web server does not execute as server-side scripts.
 var skipDirs = map[string]bool{".git": true, ".svn": true, ".hg": true, "node_modules": true}
 
+// userIniWhere names a per-directory PHP settings file in the texts.
+const userIniWhere = ".user.ini file in the web root"
+
 // job is one file to examine.
 type job struct {
 	path string
@@ -82,15 +85,22 @@ type run struct {
 	mu       sync.Mutex
 	out      []check.Finding
 	examined int
+	// userIni holds other names PHP reads per-directory settings from
+	// (the user_ini.filename setting). Filled before the web roots are
+	// walked, only read after.
+	userIni map[string]bool
 }
 
 // Run walks the web roots and examines their scripts.
 func (Check) Run(ctx *check.Context) ([]check.Finding, error) {
 	roots, cgiDirs := webRoots(ctx)
-	if len(roots) == 0 {
-		return nil, nil
-	}
 	r := &run{ctx: ctx, cgiDirs: cgiDirs}
+	// PHP settings that run a file on every page are read whether or not
+	// a web root was found.
+	r.phpConfig()
+	if len(roots) == 0 {
+		return r.out, ctx.Err()
+	}
 	workers := ctx.Workers
 	if workers < 1 {
 		workers = 1
@@ -166,6 +176,9 @@ func (r *run) walk(root string, already int, jobs chan<- job) int {
 			return nil
 		}
 		l, ok := classify(p, r.inCGIDir(p))
+		if r.userIni[d.Name()] {
+			l, ok = langUserIni, true
+		}
 		if !ok {
 			return nil
 		}
@@ -201,6 +214,8 @@ func classify(p string, cgi bool) (lang, bool) {
 	switch {
 	case path.Base(p) == ".htaccess":
 		return langHtaccess, true
+	case path.Base(p) == ".user.ini":
+		return langUserIni, true
 	case phpExt[ext] || ext == ".inc":
 		return langPHP, true
 	case ext == ".jsp" || ext == ".jspx":
@@ -294,8 +309,21 @@ func (r *run) examine(j job) {
 	if ext == ".inc" && !strings.Contains(strings.ToLower(string(b)), "<?php") {
 		return
 	}
-	if j.lang == langHtaccess {
+	switch j.lang {
+	case langHtaccess:
 		r.htaccess(j.path, b, st)
+		if text, ok := r.settingsText(j.path, b, st.Size()); ok {
+			for _, s := range phpSettings(j.path, ".htaccess file in the web root", stripComments(text), phpApacheRe) {
+				r.phpSetting(s)
+			}
+		}
+		return
+	case langUserIni:
+		if text, ok := r.settingsText(j.path, b, st.Size()); ok {
+			for _, s := range phpSettings(j.path, userIniWhere, text, phpIniRe) {
+				r.phpSetting(s)
+			}
+		}
 		return
 	}
 	res := analyze(j.lang, b)

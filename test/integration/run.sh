@@ -261,6 +261,7 @@ webshell|suspicious|wp-content/uploads/.htaccess|uploads .htaccess running .jpg 
 listening-ports|suspicious|socat|socat bind shell on port 4444
 listening-ports|suspicious|/etc/kinsing|renamed listener in /etc on port 4445
 temp-files|suspicious|/dev/shm/.x/kswapd0|stopped program in a hidden /dev/shm directory
+temp-files|suspicious|/dev/shm/.x/go|dropper stage without a #! line in /dev/shm
 temp-files|suspicious|/var/tmp/.cache/config.json|XMRig-style settings file in /var/tmp
 temp-files|review|/dev/.udevdb-x|regular file among the device nodes'
 

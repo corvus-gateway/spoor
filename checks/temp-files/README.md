@@ -34,15 +34,23 @@ written. Links are never followed; FIFOs, sockets and device nodes are never ope
 
 A `systemd-private-*` directory is only taken for one when it belongs to root with mode
 0700, as systemd creates them. A directory that merely carries the name is treated as a
-disguise. `/tmp/.X11-unix`, `.ICE-unix`, `.font-unix` and `.XIM-unix` are **not** skipped:
+disguise, and so is anything in a real one beside its `tmp` directory (systemd puts
+nothing else there). `/tmp/.X11-unix`, `.ICE-unix`, `.font-unix` and `.XIM-unix` are **not** skipped:
 they are world-writable, legitimately hold nothing but sockets, and are a known hiding place.
 
 ### Bounds
 
-Per tree: at most **4 levels** below the tree's root, **20,000 directory entries** (5,000
-per single directory) and **2 seconds**. Other file systems mounted inside a tree are not
-entered (AppImage and container mounts, `/dev/hugepages`, a bind-mounted
-`/dev/termination-log`). Directories are read breadth-first, hidden and deceptively named
+Per tree: at most **4 levels** below the tree's root (**12 levels** inside a hidden or
+disguised directory, so that one more level is not a hiding place there), **20,000
+directory entries** and **2 seconds**. Of a single directory the first 5,000 entries are
+examined; the rest is only listed (up to 500,000 names per tree), and of it the directories
+and the files with a hidden or disguised name are still examined, so a `/tmp` holding tens
+of thousands of session files does not hide `/tmp/.x` or `/tmp/kswapd0`. Other file systems
+mounted inside a tree are not entered (AppImage and container mounts, `/dev/hugepages`, a
+bind-mounted `/dev/termination-log`), with one exception: a memory file system (tmpfs,
+ramfs) mounted inside a tree is walked like the tree itself, because mounting one over a
+directory (`mount -t tmpfs none /dev/shm/.x`) is a way to keep files out of a scan that
+stays on one file system. A hidden mount point of any other kind is mentioned in a note. Directories are read breadth-first, hidden and deceptively named
 ones first, so a large ordinary tree cannot use up the budget before the places droppers
 prefer were looked at. When a bound is hit, a note says which one and where (`spoor scan -v`). SHA-256 is computed only for reported files of up to 256 MiB.
 
@@ -54,9 +62,10 @@ prefer were looked at. When a bound is hit, a note says which one and where (`sp
 | Suspicious | An ELF program or library in a temporary directory that is **hidden or disguised**: inside a hidden directory created directly in the temporary directory (`/tmp/.x/…`, `/var/tmp/.cache/…`); a hidden name (`.sshd`); a name or directory name with a space at the edge, of only dots (`...`, `". "`) or with invisible characters; a directory that imitates `systemd-private-*`; the name of a kernel thread (`kswapd0`, `kworkerds`, `kdevtmpfsi`, `[anything]`) or of a mining program (`xmrig…`, `kinsing`, `minerd`). Reported at once, however new the file is. |
 | Suspicious | A **program** in a temporary directory that has the setuid/setgid bit, or lies directly in the temporary directory under the name of a system program (`/tmp/sshd`, `/var/tmp/bash`, `systemd`, `cron`, `httpd`, …). |
 | Suspicious | A program in a temporary directory **owned by a service account** (a system account below `UID_MIN`, `nobody`, a systemd dynamic user: `www-data`, `apache`, `nginx`, `redis`, `postgres`, `mysql`, `tomcat`, …) that has been there for 30 minutes: the classic remains of a web-shell or database break-in. |
-| Suspicious | A **script** (`#!` line) that downloads and runs something, opens a reverse shell, decodes and runs a base64 payload or starts a miner (the `download-exec`, `download-tmp-exec`, `reverse-shell`, `base64-exec` and `miner` rules of `internal/heur`), when it has an execute bit, or lies in `/dev/shm`, the lock directory, a hidden directory or under a hidden name. Other scripts are not reported. |
-| Suspicious | **Miner settings**, by content: a JSON file with a `"pools"` list and one of the keys only XMRig-style miners use (`donate-level`, `randomx`, `nicehash`, `rig-id`, …), or any text file with a mining pool address (`stratum+tcp://host:port`). |
-| Suspicious | In `/dev`: an ELF file, a script, miner settings, or any regular file inside a hidden directory. |
+| Suspicious | A **script** (`#!` line) that downloads and runs something, opens a reverse shell, decodes and runs a base64 payload or starts a miner (the `download-exec`, `download-tmp-exec`, `reverse-shell`, `base64-exec` and `miner` rules of `internal/heur`), when it has an execute bit, or lies in `/dev/shm`, the lock directory, a hidden or disguised directory or under a hidden name. In those places a short file (up to 4 KiB) with such a command counts without the `#!` line too: droppers save a stage as a plain file and start it with `sh file`. Other scripts are not reported. |
+| Suspicious | **Miner settings**, by content: a JSON file with a `"pools"` list and one of the keys only XMRig-style miners use (`donate-level`, `randomx`, `nicehash`, `rig-id`, `max-threads-hint`, …) or, when those were removed, a pool entry with `url` (host:port), `user`, `pass` and one of `keepalive`, `algo`, `coin`; or any text file with a mining pool address (`stratum+tcp://host:port`). |
+| Suspicious | In `/dev`: an ELF file, a script, miner settings, any regular file inside a hidden directory, or a regular file whose name has a space at the edge, consists of dots or has invisible characters (`"/dev/ttyS0 "`). |
+| Suspicious | A program or library placed in a real `systemd-private-*` directory beside its `tmp` directory. |
 | Malicious | Any reported file whose SHA-256 is on the known-malware list. |
 | Review | A program that has been lying in a temporary directory for 30 minutes with nothing else against it (owned by root or a person, plain name, not hidden). Several programs under the same top-level directory (an unpacked release, a build tree) are **one** finding. |
 | Review | A regular file in `/dev` that is none of the above (`/dev/.udevdb-x`, `/dev/null` as a file). |
@@ -67,7 +76,9 @@ whether a running process has the file mapped right now (matched by device and i
 container's `/tmp/x` is not confused with the host's). `in_use` is information only; it
 needs a running system and root, says so otherwise, and never changes the grade. The
 fingerprint covers hash, size, mode and owner, so an accepted file that changes is reported
-again. Under one top-level entry at most 5 Suspicious files are reported one by one; the
+again. The command to check quotes the path for the shell; a name with control or invisible
+characters is written with escapes (`$'/tmp/x\x1b[2K'`, understood by bash, zsh and ksh), so
+that a file name cannot send control sequences to the terminal of whoever reads the report. Under one top-level entry at most 5 Suspicious files are reported one by one; the
 rest are summed up in one finding.
 
 ## Why these rules: what was measured
@@ -92,7 +103,17 @@ Three rules follow, none of which trusts a name or a path:
 1. **Libraries are told from programs by the ELF header.** Every library above is a shared
    object without an interpreter (`PT_INTERP`) and without the PIE flag, and it either
    needs other libraries (`DT_NEEDED`) or has no entry address (of the 77 present at the
-   end of the run: 73 and 4). The entry address alone tells nothing: prebuilt JNI libraries
+   end of the run: 73 and 4). A third sign was needed for other architectures: of 203
+   libraries taken from 17 Java packages (sqlite-jdbc, snappy, JNA,
+   jffi, zstd, lz4, rocksdb, netty epoll and tcnative, leveldbjni, jansi, conscrypt,
+   lmdbjava, commons-crypto, grpc-netty-shaded, duckdb, openblas) and from the x86-64
+   wheels of numpy, cryptography, pillow, lxml, psycopg2 and grpcio, covering x86-64, x86,
+   aarch64, ARM, PowerPC, s390x, RISC-V, MIPS and LoongArch, two small numpy modules for
+   x86-64 need no library at all and have an entry address. They do import symbols, as
+   every library imports or exports some, while a program that runs without a loader
+   (static PIE) has an empty dynamic symbol table. With that sign all 203 are recognised
+   as libraries, and `ls`, `perl`, a Go program, a Rust program (`ruff`), `node_exporter`
+   and a `gcc -static-pie` program as programs. The entry address alone tells nothing: prebuilt JNI libraries
    have one (the linker points it at the start of the code), libraries built by the
    distribution have 0. Programs differ in at least one point: executables and Go programs
    are `ET_EXEC` or have an interpreter, static PIE programs carry the PIE flag and need no
@@ -165,13 +186,19 @@ root, not writable by others, not executable), not by name.
   itself (normally empty; files hidden under the mount points show up here and only here).
   `in_use` says "not checked".
 - A program built on purpose to look like a library (a static PIE with the PIE flag removed
-  and a made-up `DT_NEEDED`) passes rule 1 when it has a plain name in a plain directory of
+  and a made-up `DT_NEEDED` or symbol) passes rule 1 when it has a plain name in a plain directory of
   `/tmp`. It is still reported when hidden, disguised or in `/dev/shm`, and when it runs.
 - A plainly named program dropped by root or a person less than 30 minutes before the scan
   is reported by the next scan, not this one.
-- Files deeper than 4 levels, in trees with more than 20,000 entries, or in directories
-  hidden inside a visible tree (`/tmp/build/.x/`) get the Review rule at most, or are not
-  reached; the notes say when a bound was hit.
+- Files deeper than 4 levels in a visible tree (`/tmp/a/b/c/d/e/x`) and files in trees with
+  more than 20,000 entries are not reached; the notes say when a bound was hit and where.
+  Programs in directories hidden inside a visible tree (`/tmp/build/.x/`) get the Review
+  rule, unless their own name is hidden or disguised.
+- Scripts are judged by the command patterns of `internal/heur`, line by line. A bot written
+  in Perl, Python or PHP that contains none of them (an IRC bot, a scanner) is not reported
+  by this check, wherever it lies; neither are archives.
+- Miner settings without a `pools` list and without a `stratum+…://` address (a flat
+  `{"url": "host:port", "user": …}` file of other miners) are not recognised.
 
 ## How to verify by hand
 

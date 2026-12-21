@@ -13,6 +13,8 @@ func allDots(name string) bool {
 	return name != "" && strings.Trim(name, ". ") == "" && strings.Contains(name, ".")
 }
 
+const noneNamed = "None known: no software gives its files or directories such a name."
+
 // deceptive returns the reasons a file or directory name is made to be
 // overlooked. Nothing legitimate uses such names, at any depth.
 func deceptive(name string) []why {
@@ -25,13 +27,20 @@ func deceptive(name string) []why {
 	}
 	switch {
 	case invisible:
-		out = append(out, why{"invisible characters in the name", "Its name contains invisible or control characters, so a listing does not show what it is really called."})
+		out = append(out, why{"name with invisible characters", "Its name contains invisible or control characters, so a listing does not show what it is really called.", noneNamed})
 	case allDots(name):
-		out = append(out, why{"name of only dots", "Its name consists only of dots (and spaces), so in a listing it looks like the . and .. entries every directory has."})
+		out = append(out, why{"name of only dots", "Its name consists only of dots (and spaces), so in a listing it looks like the . and .. entries every directory has.", noneNamed})
 	case name != strings.TrimSpace(name):
-		out = append(out, why{"name with a space at the edge", "Its name begins or ends with a space, which cannot be seen in a listing and makes it pass for another file."})
+		out = append(out, why{"name with a space at the edge", "Its name begins or ends with a space, which cannot be seen in a listing and makes it pass for another file.", noneNamed})
 	}
 	return out
+}
+
+// oddName reports whether a name alone is a reason to look at a file:
+// hidden, made to be overlooked, or copying a kernel thread, a miner or a
+// system program.
+func oddName(name string) bool {
+	return strings.HasPrefix(name, ".") || len(deceptive(name)) > 0 || len(disguise(name)) > 0 || daemonNames[name]
 }
 
 // kthreadName matches file names that copy a kernel thread. Kernel threads
@@ -49,9 +58,9 @@ func disguise(name string) []why {
 	var out []why
 	switch {
 	case kthreadName.MatchString(name):
-		out = append(out, why{"named like a kernel thread", "It is named like a kernel thread (" + name + "). Kernel threads are not files, so a program with such a name wants to pass for one in the process list."})
+		out = append(out, why{"named like a kernel thread", "It is named like a kernel thread (" + name + "). Kernel threads are not files, so a program with such a name wants to pass for one in the process list.", "None known: no software ships a program named like a kernel thread."})
 	case minerName.MatchString(name):
-		out = append(out, why{"named like a cryptocurrency miner", "It is named like a cryptocurrency mining program."})
+		out = append(out, why{"named like a cryptocurrency miner", "It is named like a cryptocurrency mining program.", "Only if cryptocurrency is mined on this server on purpose."})
 	}
 	return out
 }

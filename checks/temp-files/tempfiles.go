@@ -25,6 +25,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/corvus-gateway/spoor/internal/check"
 	"github.com/corvus-gateway/spoor/internal/heur"
@@ -44,6 +46,11 @@ type hooks struct {
 	uid     map[string]int       // guest path -> owner uid
 	changed map[string]time.Time // guest path -> inode change time
 	limits  *limits
+	// dev, when set, gives the file system of a guest path (tests cannot
+	// mount); memFS then lists the mount points that are memory file
+	// systems.
+	dev   func(guest string) uint64
+	memFS map[string]bool
 }
 
 // Meta describes the check.
@@ -81,6 +88,12 @@ const (
 	maxText = 256 << 10
 	// maxHash is the largest file hashed for evidence.
 	maxHash = 256 << 20
+	// markedDepthFactor: hidden and disguised trees are followed this many
+	// times deeper than limits.depth.
+	markedDepthFactor = 3
+	// maxSkimmed bounds the entries of overlong directories that are
+	// listed without being examined, per tree.
+	maxSkimmed = 500000
 	// maxPerTop caps the individual Suspicious findings under one
 	// top-level entry; the rest are summed up in one finding.
 	maxPerTop = 5
@@ -112,6 +125,9 @@ type zone struct {
 type why struct {
 	short string
 	long  string
+	// benign, when set, says when this is normal; the first one of a file
+	// wins.
+	benign string
 }
 
 type itemKind int
@@ -397,8 +413,43 @@ func humanAge(d time.Duration) string {
 	return fmt.Sprintf("%d days", int(d.Hours()/24))
 }
 
+// quote returns a path quoted for the shell. A name with control or
+// invisible characters is written with escapes in the $'...' form of bash,
+// zsh and ksh: pasted raw into a report, such a name could rewrite what the
+// terminal shows, and nobody could type it anyway.
+func quote(p string) string {
+	plain := utf8.ValidString(p)
+	for _, c := range p {
+		if !unicode.IsPrint(c) {
+			plain = false
+		}
+	}
+	if plain {
+		return check.Quote(p)
+	}
+	var b strings.Builder
+	b.WriteString("$'")
+	for len(p) > 0 {
+		c, n := utf8.DecodeRuneInString(p)
+		switch {
+		case c == '\\' || c == '\'':
+			b.WriteByte('\\')
+			b.WriteRune(c)
+		case c == utf8.RuneError && n <= 1, !unicode.IsPrint(c):
+			for i := 0; i < n; i++ {
+				fmt.Fprintf(&b, "\\x%02x", p[i])
+			}
+		default:
+			b.WriteRune(c)
+		}
+		p = p[n:]
+	}
+	b.WriteString("'")
+	return b.String()
+}
+
 func verifyCmd(p string) string {
-	q := check.Quote(p)
+	q := quote(p)
 	return "ls -la " + q + "; file " + q + "; sha256sum " + q
 }
 
@@ -443,7 +494,16 @@ func (r *run) single(it *item) check.Finding {
 			longs = append(longs, w.long)
 		}
 	}
-	f.Title = kindWord(it.kind) + " " + shown(it.path) + " in " + it.zone.noun
+	word := kindWord(it.kind)
+	if it.kind == kindDevFile {
+		switch {
+		case strings.HasPrefix(it.typ, "ELF"):
+			word = "Program"
+		case strings.HasPrefix(it.typ, "script"):
+			word = "Script"
+		}
+	}
+	f.Title = word + " " + shown(it.path) + " in " + it.zone.noun
 	if len(shorts) > 0 {
 		f.Title += ": " + strings.Join(shorts, ", ")
 	}
@@ -520,7 +580,7 @@ func (r *run) summary(top string, items []*item, sev check.Severity) check.Findi
 		ol = append(ol[:5], "...")
 	}
 	z := items[0].zone
-	q := check.Quote(top)
+	q := quote(top)
 	f := check.Finding{
 		Severity: sev,
 		Path:     top,

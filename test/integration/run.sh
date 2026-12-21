@@ -261,7 +261,11 @@ known-malware|malicious|/tmp/spoor-selftest|known-malware self-test file
 webshell|suspicious|/var/www/html/wp-cache.php|PHP web shell eval($_POST)
 webshell|suspicious|wp-content/uploads/.htaccess|uploads .htaccess running .jpg as PHP
 listening-ports|suspicious|socat|socat bind shell on port 4444
-listening-ports|suspicious|/etc/kinsing|renamed listener in /etc on port 4445'
+listening-ports|suspicious|/etc/kinsing|renamed listener in /etc on port 4445
+temp-files|suspicious|/dev/shm/.x/kswapd0|stopped program in a hidden /dev/shm directory
+temp-files|suspicious|/dev/shm/.x/go|dropper stage without a #! line in /dev/shm
+temp-files|suspicious|/var/tmp/.cache/config.json|XMRig-style settings file in /var/tmp
+temp-files|review|/dev/.udevdb-x|regular file among the device nodes'
 
 sevnum() {
 	case "$1" in info) echo 0 ;; review) echo 1 ;; suspicious) echo 2 ;; malicious) echo 3 ;; *) echo -1 ;; esac

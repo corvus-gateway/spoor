@@ -24,6 +24,7 @@ import (
 	_ "github.com/corvus-gateway/spoor/checks/sudoers"
 	_ "github.com/corvus-gateway/spoor/checks/suid"
 	_ "github.com/corvus-gateway/spoor/checks/systemd-units"
+	_ "github.com/corvus-gateway/spoor/checks/temp-files"
 	_ "github.com/corvus-gateway/spoor/checks/user-autostart"
 	_ "github.com/corvus-gateway/spoor/checks/webshell"
 	_ "github.com/corvus-gateway/spoor/checks/writable-exec"

@@ -111,7 +111,12 @@ or path. For every other file the commands are read:
 The key is the path, the fingerprint the content hash: an accepted hook
 that changes is reported again. Evidence holds the command (shortened,
 passwords replaced by `***`), the setting it is in (`DPkg::Post-Invoke`,
-`postrotate`, `install usbhid`), and the owning package if any.
+`postrotate`, `install usbhid`), and the owning package if any. A
+Suspicious finding about one program or script (it is kept in a temporary
+or hidden place, it was downloaded, it contains the bad command) also
+holds that file's path as `program`, so that findings of other checks
+about the same file (`writable-exec`: anyone can create it; `temp-files`:
+it lies in `/tmp`) are shown as [related](../../docs/output.md#related-findings).
 
 ## Common false positives
 

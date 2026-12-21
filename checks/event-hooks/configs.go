@@ -56,14 +56,14 @@ func (a *analyzer) program(text string) verdict {
 	switch {
 	case v.bad != "":
 	case systemdunits.BadLocation(p):
-		v.bad, v.badLine = "uses "+p+", a file kept in "+locationWord(p), text
+		v.bad, v.badLine, v.badProgram = "uses "+p+", a file kept in "+locationWord(p), text, p
 	case a.isPackaged(p):
 	default:
 		if st, err := a.ctx.Root.Stat(p); err == nil && st.IsDir() && under(p, "/usr/lib/", "/usr/libexec/") {
 			return v
 		}
 		if why := a.follow(p, 0); why != "" {
-			v.bad, v.badLine = "runs "+p+", which "+why, text
+			v.bad, v.badLine, v.badProgram = "runs "+p+", which "+why, text, p
 		}
 		v.active, v.foreign = text, text
 	}

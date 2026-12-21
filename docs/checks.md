@@ -1,6 +1,6 @@
 # Checks
 
-spoor has 27 checks. Each one looks at one kind of place where intruders leave traces and
+spoor has 30 checks. Each one looks at one kind of place where intruders leave traces and
 has its own page: what it reads, what it reports at which grade, known false positives and
 how to verify by hand. `spoor checks` prints the same list.
 
@@ -20,6 +20,7 @@ how to verify by hand. `spoor checks` prints the same list.
 | [cron](../checks/cron/README.md) | Cron jobs: download-and-run, base64 payloads, reverse shells, programs in temp paths | [T1053.003](https://attack.mitre.org/techniques/T1053/003/) | file | |
 | [deleted-exe](../checks/deleted-exe/README.md) | Processes running from a deleted file or from memory | [T1070.004](https://attack.mitre.org/techniques/T1070/004/) | quick | yes |
 | [docker-abuse](../checks/docker-abuse/README.md) | Docker API open to the network; containers that hold the server (its disk, the Docker socket, privileged mode) or were started with a dropper or miner command; accounts in the `docker` group | [T1610](https://attack.mitre.org/techniques/T1610/), [T1611](https://attack.mitre.org/techniques/T1611/), [T1133](https://attack.mitre.org/techniques/T1133/) | file | |
+| [event-hooks](../checks/event-hooks/README.md) | Scripts and commands root runs when something happens: APT, dpkg and dnf hooks and plugins, login message scripts (`update-motd.d`), NetworkManager, networkd-dispatcher, ifupdown, dhclient and ppp hooks, logrotate script blocks, inetd/xinetd entries, modprobe `install` rules, initramfs, sleep and shutdown hooks; dpkg maintainer scripts no package owns | [T1546](https://attack.mitre.org/techniques/T1546/), [T1546.016](https://attack.mitre.org/techniques/T1546/016/), [T1037](https://attack.mitre.org/techniques/T1037/), [T1059](https://attack.mitre.org/techniques/T1059/) | file | |
 | [file-attrs](../checks/file-attrs/README.md) | Files and directories locked with `chattr +i`/`+a` in cron, SSH key, start-up, system and temporary places; `chattr` or `lsattr` missing, replaced or renamed | [T1222.002](https://attack.mitre.org/techniques/T1222/002/), [T1562.001](https://attack.mitre.org/techniques/T1562/001/) | file | locked running programs only |
 | [hidden-proc](../checks/hidden-proc/README.md) | Processes hidden from the process list | [T1014](https://attack.mitre.org/techniques/T1014/) | quick | yes |
 | [init-scripts](../checks/init-scripts/README.md) | `rc.local` and SysV init scripts | [T1037.004](https://attack.mitre.org/techniques/T1037/004/) | file | |
@@ -27,7 +28,9 @@ how to verify by hand. `spoor checks` prints the same list.
 | [known-malware](../checks/known-malware/README.md) | Files whose SHA-256 is on a known-malware list | [T1588.001](https://attack.mitre.org/techniques/T1588/001/) | daily | |
 | [ld-preload](../checks/ld-preload/README.md) | `/etc/ld.so.preload`, `LD_PRELOAD`, library paths anyone can write to | [T1574.006](https://attack.mitre.org/techniques/T1574/006/) | file | |
 | [listening-ports](../checks/listening-ports/README.md) | Listening ports and the programs behind them | [T1205](https://attack.mitre.org/techniques/T1205/), [T1571](https://attack.mitre.org/techniques/T1571/) | quick | yes |
+| [login-records](../checks/login-records/README.md) | Login records in `auth.log`/`secure`, the systemd journal, wtmp and btmp: password guessing that ended in a login, root logging in with a password from an internet address, service accounts logging in or becoming root with `su`, records blanked, emptied, replaced or out of step with each other | [T1110](https://attack.mitre.org/techniques/T1110/), [T1078](https://attack.mitre.org/techniques/T1078/), [T1021.004](https://attack.mitre.org/techniques/T1021/004/), [T1070.002](https://attack.mitre.org/techniques/T1070/002/), [T1070.006](https://attack.mitre.org/techniques/T1070/006/) | file (when `/var/log/wtmp` changes) | a log file deleted while the logger still writes to it only |
 | [outbound-conn](../checks/outbound-conn/README.md) | Connections to mining pools and miner ports | [T1496](https://attack.mitre.org/techniques/T1496/) | quick | yes |
+| [packet-sniffers](../checks/packet-sniffers/README.md) | Programs holding packet sockets, raw sockets or eBPF objects (passive backdoors that wait for a magic packet, such as BPFDoor); the program is graded, not the socket | [T1205](https://attack.mitre.org/techniques/T1205/), [T1205.002](https://attack.mitre.org/techniques/T1205/002/), [T1040](https://attack.mitre.org/techniques/T1040/), [T1014](https://attack.mitre.org/techniques/T1014/) | quick | yes |
 | [pam](../checks/pam/README.md) | PAM modules and configuration (backdoor modules, "any password" rules) | [T1556.003](https://attack.mitre.org/techniques/T1556/003/) | file | |
 | [pkg-tampered](../checks/pkg-tampered/README.md) | Package files changed from their recorded hash | [T1554](https://attack.mitre.org/techniques/T1554/) | daily | |
 | [pkg-unowned](../checks/pkg-unowned/README.md) | Programs in system paths that no package installed | [T1036](https://attack.mitre.org/techniques/T1036/) | daily | |
@@ -41,7 +44,7 @@ how to verify by hand. `spoor checks` prints the same list.
 | [systemd-units](../checks/systemd-units/README.md) | System-wide systemd services, timers, sockets, path units and drop-ins | [T1543.002](https://attack.mitre.org/techniques/T1543/002/), [T1053.006](https://attack.mitre.org/techniques/T1053/006/) | file | |
 | [temp-files](../checks/temp-files/README.md) | Programs, dropper scripts and miner settings lying in `/tmp`, `/var/tmp`, `/dev/shm`, `/run/lock` and `/dev`, running or not | [T1036.005](https://attack.mitre.org/techniques/T1036/005/), [T1564.001](https://attack.mitre.org/techniques/T1564/001/), [T1105](https://attack.mitre.org/techniques/T1105/) | daily | |
 | [user-autostart](../checks/user-autostart/README.md) | Per-user systemd units and desktop autostart entries | [T1543.002](https://attack.mitre.org/techniques/T1543/002/), [T1547.013](https://attack.mitre.org/techniques/T1547/013/) | file | |
-| [webshell](../checks/webshell/README.md) | Web shells in web roots | [T1505.003](https://attack.mitre.org/techniques/T1505/003/) | daily | |
+| [webshell](../checks/webshell/README.md) | Web shells in web roots; PHP settings that run a file before or after every page (`auto_prepend_file`, `auto_append_file`, `allow_url_include` in `php.ini`, FPM pools, web server configuration, `.user.ini` and `.htaccess`) | [T1505.003](https://attack.mitre.org/techniques/T1505/003/) | daily | |
 | [writable-exec](../checks/writable-exec/README.md) | Programs, scripts and libraries root runs automatically (services, cron, boot and shell start files, linker, PAM, sudo) that a non-root user can change | [T1574.010](https://attack.mitre.org/techniques/T1574/010/), [T1574.005](https://attack.mitre.org/techniques/T1574/005/) | file | |
 
 ## Grades

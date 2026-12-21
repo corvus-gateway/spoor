@@ -248,6 +248,21 @@ func TestPlantedHooks(t *testing.T) {
 	if !strings.Contains(f.Reason, "/usr/local/sbin/apt-notify, which downloads a script") {
 		t.Errorf("the script the hook runs is not named: %s", f.Reason)
 	}
+	// The program a hook starts is named as evidence (one absolute path),
+	// so that what other checks say about that file is shown as related.
+	for hook, prog := range map[string]string{
+		"/etc/apt/apt.conf.d/01python-upgrades":             "/tmp/.apt-check",
+		"/etc/apt/apt.conf.d/99local":                       "/usr/local/sbin/apt-notify",
+		"/etc/apt/apt.conf.d/42proxy":                       "/var/tmp/proxy",
+		"/etc/NetworkManager/dispatcher.d/pre-up.d/01-ifup": "/dev/shm/.nm/helper",
+		"/etc/network/interfaces":                           "/tmp/fw.sh",
+		"/etc/update-motd.d/137-python-upgrades":            "",
+		"/var/lib/dpkg/info/libsystem-helper.postinst":      "",
+	} {
+		if f := checktest.Want(t, got, check.Suspicious, hook); f.Evidence["program"] != prog {
+			t.Errorf("%s: evidence program = %q, want %q", hook, f.Evidence["program"], prog)
+		}
+	}
 	// Nothing packaged and unchanged is reported, and dpkg's known packages
 	// keep their scripts.
 	for _, p := range []string{"70debconf", "10-uname", "logrotate.d/nginx", "postfix.postinst", "libc6", "oldpkg"} {

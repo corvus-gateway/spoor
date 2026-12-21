@@ -512,7 +512,7 @@ func (r *run) scriptFile(p string, k *kind) {
 	}
 	// A hook that is a link to a file in a temporary or hidden directory.
 	if t, err := r.ctx.Root.Resolve(p); err == nil && t != p && h.v.bad == "" && systemdunits.BadLocation(t) && !systemdunits.BadLocation(p) {
-		h.v.bad, h.v.badLine = "is a link to "+t+", a file kept in "+locationWord(t), p+" -> "+t
+		h.v.bad, h.v.badLine, h.v.badProgram = "is a link to "+t+", a file kept in "+locationWord(t), p+" -> "+t, t
 	}
 	r.report(h)
 }
@@ -550,6 +550,9 @@ func (r *run) report(h hook) {
 	}
 	if line != "" {
 		f.Evidence["command"] = systemdunits.Evidence(line)
+	}
+	if v.bad != "" && v.badProgram != "" && v.badProgram != p {
+		f.Evidence["program"] = v.badProgram
 	}
 	unowned := "no package installed this file"
 	switch h.own {

@@ -21,7 +21,7 @@ spoor never writes to the scanned disk. Mount it read-only anyway.
 
 | Works | Skipped |
 | --- | --- |
-| Accounts, cron, systemd units, init scripts, shell start files, user autostart, SSH keys and settings, sudoers, PAM, preload, the configuration part of kernel modules, package file hashes, unowned programs, SUID files, web shells, known-malware hashes, who can change what root runs, Redis traces in files and settings, Docker settings and container records, programs in temporary directories, locked files (22 of 27 checks) | The live-only checks: hidden processes, deleted executables, process locations, listening ports, outbound connections (and the parts of other checks that read running processes: loaded kernel modules, running Redis servers, locked programs that are running) |
+| Accounts, cron, systemd units, init scripts, shell start files, user autostart, SSH keys and settings, sudoers, PAM, preload, the configuration part of kernel modules, package file hashes, unowned programs, SUID files, web shells, known-malware hashes, who can change what root runs, Redis traces in files and settings, Docker settings and container records, programs in temporary directories, locked files, event hooks, login records (24 of 30 checks) | The live-only checks: hidden processes, deleted executables, process locations, listening ports, outbound connections, programs reading raw network traffic (and the parts of other checks that read running processes: loaded kernel modules, running Redis servers, locked programs that are running, a log file deleted while the logger still writes to it) |
 
 Skipped checks are listed with `-v` and appear as `"status": "skipped"` in `--json`.
 
@@ -40,6 +40,10 @@ Things to know:
   [file-attrs](../checks/file-attrs/README.md) check reads and gives every file a new change
   time, so [temp-files](../checks/temp-files/README.md) takes plainly named programs for
   new ones.
+- The [login-records](../checks/login-records/README.md) check reads the disk's own
+  `auth.log` or `secure`, journal, wtmp and btmp, so a detached disk still answers "did a
+  password guess succeed?". Rotated logs are put in order by their names, not their change
+  times, so a copy does not confuse it.
 - `/tmp` and `/dev/shm` are usually memory file systems: on a detached disk they are empty,
   and what was dropped there is gone. `/var/tmp` and a `/tmp` kept on the disk are read.
 
@@ -107,7 +111,7 @@ docker run --rm --pid=host -v /:/host:ro ghcr.io/corvus-gateway/spoor
 
 The image's default command is `scan --root /host --proc /proc`. `-v /:/host:ro` mounts the
 host's file system read-only, and `--pid=host` makes `/proc` in the container show the host's
-processes, so all 27 checks run. Without `--pid=host`, skip the process checks:
+processes, so all 30 checks run. Without `--pid=host`, skip the process checks:
 
 ```sh
 docker run --rm -v /:/host:ro ghcr.io/corvus-gateway/spoor scan --root /host --proc -

@@ -46,7 +46,7 @@ spoor가 서버 관리에 도움이 되었다면 GitHub 스타를 눌러 주세�
 spoor는 서버를 직접 운영하지만 보안 전문가는 아닌 분들을 위한 무료 오픈소스(Apache-2.0)
 **침입 흔적 점검 도구**입니다. 침입자가 흔적을 남기는 곳(추가된 root 계정, cron 작업, systemd
 서비스, SSH 키, PAM, 프리로드 라이브러리, 바뀐 시스템 프로그램, 숨겨지거나 지워진 프로세스,
-채굴기, 웹셸)을 살펴보고, 찾은 항목마다 쉬운 말로 설명하고 직접 확인할 수 있는 명령을
+채굴기, 웹셸, 로그인 기록에 남은 비밀번호 추측 성공, 포트를 열지 않고 기다리는 백도어)을 살펴보고, 찾은 항목마다 쉬운 말로 설명하고 직접 확인할 수 있는 명령을
 알려 줍니다. 그다음에는 같은 곳을 계속 지켜보다가 새로운 것이 나타나면 알려 줍니다. 알림
 채널을 직접 설정하지 않는 한 어디로도 데이터를 보내지 않습니다.
 
@@ -72,6 +72,15 @@ spoor는 서버를 직접 운영하지만 보안 전문가는 아닌 분들을 �
   spoor는 서버가 깨끗하다고 말하지 않습니다.
 - **컨테이너는 0.x에서 호스트 쪽에서만 봅니다.** 프로세스와 소켓은 보지만 이미지 안의 파일은
   보지 않습니다.
+- **로그인 기록은 고쳐질 수 있습니다.** [login-records](../../checks/login-records/README.md)
+  검사는 서버가 적어 둔 기록(`auth.log` 또는 `secure`, 저널, wtmp, btmp)을 읽습니다. root를 얻은
+  침입자는 이 기록에서 줄을 지울 수 있습니다. spoor는 지우는 도구가 남긴 손상(비워진 레코드,
+  비워진 파일, 로그에 줄이 없는 세션)은 보고하지만, 흔적 없이 지워진 줄은 알 수 없습니다. 여러
+  주소에 조금씩 나눠서 한 추측도 추측으로 알아보지 못합니다.
+- **eBPF는 그것을 쥐고 있는 프로세스를 통해서만 봅니다.**
+  [packet-sniffers](../../checks/packet-sniffers/README.md) 검사는 `/proc`을 읽을 뿐, 커널에 eBPF
+  프로그램 목록을 묻지 않습니다. 쥐고 있는 프로세스 없이 커널에 붙어 있는 프로그램은 목록에
+  나오지 않습니다.
 - **알려진 악성코드 목록은 범위가 좁습니다.** MalwareBazaar의 리눅스 서버 악성코드(Kinsing,
   Kaiji, Tsunami, XorDDoS 같은 채굴기·봇넷·백도어) SHA-256 해시 약 1,600개가 들어 있고 매달
   갱신합니다. 해시는 파일이 정확히 같을 때만 맞으므로, 새로 나왔거나 다시 빌드한 악성코드는
@@ -90,10 +99,13 @@ spoor는 서버를 직접 운영하지만 보안 전문가는 아닌 분들을 �
 ## 주요 기능
 
 **첫 점검**
-- 침입자가 머무르는 데 쓰는 곳을 살피는 27가지 검사, [MITRE ATT&CK](https://attack.mitre.org/matrices/enterprise/linux/) 기법에 대응([목록](#검사-목록))
+- 침입자가 머무르는 데 쓰는 곳을 살피는 30가지 검사, [MITRE ATT&CK](https://attack.mitre.org/matrices/enterprise/linux/) 기법에 대응([목록](#검사-목록))
 - 흔한 침입 경로 두 가지(열려 있는 Redis 서버와 Docker API)와 침입 뒤에 남는 것도 살핍니다: `/tmp`와 `/dev/shm`에 놓인 프로그램, `chattr +i`로 잠근 파일
+- 로그인 기록(`auth.log`, `secure`, 저널, wtmp, btmp)을 읽습니다: 비밀번호 추측 끝에 성공한 로그인, 인터넷 주소에서 비밀번호로 들어온 root, 비워지거나 지워진 기록
+- 눈에 덜 띄는 방법도 찾습니다: 어떤 일이 생길 때 root가 실행하는 명령(패키지 관리자, 로그인 메시지, 네트워크, 로그 순환 훅), PHP `auto_prepend_file` 설정, 포트를 열지 않고 네트워크 패킷을 직접 읽는 백도어(BPFDoor 방식의 패킷 소켓, eBPF)
 - 첫 실행부터 동작: 미리 찍어 둔 스냅숏이 아니라 패키지 DB(dpkg 또는 rpm)와 시스템 파일을 비교합니다
 - 네 가지 등급(알려진 악성, 의심, 확인 필요, 정보). 항목마다 흔적일 수 있는 **이유**, 직접 **확인하는 명령**, **정상인 경우**를 알려 줍니다
+- 서로 다른 검사가 같은 파일이나 프로세스를 보고하면 항목끼리 서로를 가리킵니다(`관련:` 줄). 심어 놓은 파일 하나가 살펴볼 것 하나로 읽힙니다
 - 스크립트용 종료 코드: `0` 찾은 것 없음, `1` 확인 필요, `2` 의심 또는 알려진 악성, `3` 오류
 
 **승인과 기준값**
@@ -103,13 +115,14 @@ spoor는 서버를 직접 운영하지만 보안 전문가는 아닌 분들을 �
 
 **감시 모드와 알림**
 - `spoor enable`이 systemd 서비스와 매일 도는 타이머를 설치합니다(systemd가 없으면 cron 항목)
-- 계정, cron, systemd, SSH, sudo, PAM, 프리로드, Redis, Docker 변화는 약 2초 안에(inotify), 프로세스, 포트, 커널 모듈은 1분마다 확인합니다
+- 계정, cron, systemd, SSH, sudo, PAM, 프리로드, 이벤트 훅, Redis, Docker 변화는 약 2초 안에(inotify), 프로세스, 포트, 패킷을 직접 읽는 프로그램, 커널 모듈은 1분마다 확인합니다
 - **새** 항목을 메일, Telegram, Discord, Slack, ntfy, 웹훅으로 알리고, 시스템 로그에는 항상 남깁니다
 - apt, dnf, yum, rpm의 패키지 업데이트로는 알림이 가지 않고, 감시기가 멈추면 알림이 갑니다
 
 **출력과 자동화**
 - 사람을 위한 텍스트(터미널에서는 색상), 스크립트용 `--json`, 코드 스캐닝 대시보드용 `--sarif`(SARIF 2.1.0)
 - 영어 또는 한국어 인터페이스(`--lang ko`, 항목별 설명 문장은 아직 영어)
+- `--summary`(`-q`)는 요약 상자만 출력합니다(cron 메일용). `--min-grade suspicious`는 심각한 항목만 보여 줍니다
 - `--check` / `--skip`으로 일부 검사만 실행, 검사별 `--timeout`
 
 **오프라인과 컨테이너**
@@ -208,7 +221,9 @@ sudo ./spoor
 
 보고서는 심각한 등급부터 번호를 붙여 항목을 보여 주고, 항목마다 **이유**, 직접 살펴볼 **확인**
 명령, **정상인 경우**를 함께 적습니다. 마지막에는 요약 상자(등급별 개수, 한 줄 판정, 다음 할 일)가
-나오므로 점검이 끝났을 때 위로 올려 보지 않아도 판정이 화면에 보입니다.
+나오므로 점검이 끝났을 때 위로 올려 보지 않아도 판정이 화면에 보입니다. 여러 검사가 같은 파일이나
+프로세스를 보고하면 항목마다 `관련:` 줄에 나머지 항목을 적습니다. 요약 상자 앞의 짧은 `참고` 블록은
+이번 점검이 살펴보지 못한 것(예: root가 아니어서 읽지 못한 파일)을 알려 줍니다.
 
 ```text
 ════════════════════════════════════════════════════════════════════════════════
@@ -247,6 +262,7 @@ sudo spoor scan --no-baseline         # 승인한 항목도 함께 보기
 ```
 
 자주 쓰는 점검 옵션: `--all`(정보 항목 표시), `-v`(메모, 건너뛴 검사, 소요 시간),
+`--summary` 또는 `-q`(머리말과 요약 상자만), `--min-grade suspicious`,
 `--check cron,ssh-keys`, `--skip webshell`, `--lang ko`, `--no-color`, `--ascii`(괘선을 `=` `-`로
 표시, 로캘이 UTF-8이 아니면 기본값). `spoor scan -h`와 [docs/output.md](../output.md)를 보세요.
 
@@ -265,9 +281,9 @@ sudo spoor uninstall          # 서비스, 설정, 기준값 삭제
 
 | 대상 | 확인 주기 |
 |---|---|
-| 계정, cron, systemd 유닛, SSH 키와 설정, sudoers, PAM, 프리로드, init 스크립트, 셸 시작 파일, 사용자 자동 시작, Redis 흔적, Docker 설정과 컨테이너, 잠긴 파일 | 바뀐 뒤 약 2초 안에(inotify) |
-| 프로세스, 열린 포트, 외부 연결, 커널 모듈 | 1분마다(`--quick-interval`) |
-| 패키지 파일 해시, SUID 파일, 패키지에 속하지 않은 프로그램, 웹셸, 알려진 악성코드, 임시 디렉터리의 프로그램 | 매일 전체 점검 |
+| 계정, cron, systemd 유닛, SSH 키와 설정, sudoers, PAM, 프리로드, init 스크립트, 셸 시작 파일, 사용자 자동 시작, 이벤트 훅(패키지 관리자, 로그인 메시지, 네트워크, 로그 순환), 로그인 기록(`/var/log/wtmp`가 바뀔 때), Redis 흔적, Docker 설정과 컨테이너, 잠긴 파일 | 바뀐 뒤 약 2초 안에(inotify) |
+| 프로세스, 열린 포트, 외부 연결, raw·패킷 소켓이나 eBPF 객체를 쥔 프로그램, 커널 모듈 | 1분마다(`--quick-interval`) |
+| 패키지 파일 해시, SUID 파일, 패키지에 속하지 않은 프로그램, 웹셸과 PHP prepend 설정, 알려진 악성코드, 임시 디렉터리의 프로그램, 로그인 로그 전체 | 매일 전체 점검 |
 
 채널: `mail:ADDR`, `telegram:TOKEN@CHAT`, `discord:URL`, `slack:URL`, `ntfy:TOPIC`,
 `webhook:URL`. 시스템 로그에는 항상 모든 알림이 남습니다([docs/notify.md](../notify.md), 영어).
@@ -285,6 +301,7 @@ sudo spoor uninstall          # 서비스, 설정, 기준값 삭제
 | [cron](../../checks/cron/README.md) | 내려받아 실행하는 cron 작업, base64 페이로드, 임시 경로의 프로그램 | T1053.003 | 정보 – 의심 |
 | [deleted-exe](../../checks/deleted-exe/README.md) | 지워진 파일이나 메모리에서 실행 중인 프로세스(실행 중인 시스템만) | T1070.004 | 확인 필요 – 알려진 악성 |
 | [docker-abuse](../../checks/docker-abuse/README.md) | 네트워크에 열린 Docker API, 서버를 쥐고 있는 컨테이너(서버 디스크, Docker 소켓, privileged 모드)나 드로퍼·채굴 명령으로 시작된 컨테이너 | T1610, T1611, T1133 | 정보 – 의심 |
+| [event-hooks](../../checks/event-hooks/README.md) | 어떤 일이 생길 때 root가 실행하는 스크립트와 명령: 패키지 관리자 훅(APT, dpkg, dnf), 로그인 메시지 스크립트, 네트워크, 로그 순환, 모듈 로드, 절전·종료 훅 | T1546, T1546.016, T1037 | 정보 – 의심 |
 | [file-attrs](../../checks/file-attrs/README.md) | 침입자가 흔적을 지키려는 곳에서 `chattr +i`/`+a`로 잠긴 파일, 없어지거나 바뀌거나 이름이 바뀐 `chattr`·`lsattr` | T1222.002, T1562.001 | 정보 – 의심 |
 | [hidden-proc](../../checks/hidden-proc/README.md) | 프로세스 목록에서 숨겨진 프로세스(실행 중인 시스템만) | T1014 | 의심 – 알려진 악성 |
 | [init-scripts](../../checks/init-scripts/README.md) | `rc.local`과 SysV init 스크립트 | T1037.004 | 정보 – 의심 |
@@ -292,7 +309,9 @@ sudo spoor uninstall          # 서비스, 설정, 기준값 삭제
 | [known-malware](../../checks/known-malware/README.md) | SHA-256이 알려진 악성코드 목록에 있는 파일 | T1588.001 | 알려진 악성 |
 | [ld-preload](../../checks/ld-preload/README.md) | `/etc/ld.so.preload`, `LD_PRELOAD`, 누구나 쓸 수 있는 라이브러리 경로 | T1574.006 | 정보 – 의심 |
 | [listening-ports](../../checks/listening-ports/README.md) | 열린 포트와 그 뒤의 프로그램(실행 중인 시스템만) | T1205, T1571 | 정보 – 의심 |
+| [login-records](../../checks/login-records/README.md) | 로그인 기록(`auth.log`, `secure`, 저널, wtmp, btmp): 비밀번호 추측 끝에 성공한 로그인, 비밀번호로 로그인한 root나 서비스 계정, 비워지거나 지워지거나 서로 맞지 않는 기록 | T1110, T1078, T1070.002 | 정보 – 의심 |
 | [outbound-conn](../../checks/outbound-conn/README.md) | 채굴 풀·채굴 포트로의 연결(실행 중인 시스템만) | T1496 | 확인 필요 – 의심 |
+| [packet-sniffers](../../checks/packet-sniffers/README.md) | 패킷 소켓, raw 소켓, eBPF로 네트워크 패킷을 직접 읽는 프로그램. BPFDoor 같은 수동형 백도어가 매직 패킷을 기다리는 방식(실행 중인 시스템만) | T1205.002, T1040 | 정보 – 의심 |
 | [pam](../../checks/pam/README.md) | PAM 모듈과 설정 | T1556.003 | 정보 – 의심 |
 | [pkg-tampered](../../checks/pkg-tampered/README.md) | 기록된 해시와 달라진 패키지 파일 | T1554 | 의심 – 알려진 악성 |
 | [pkg-unowned](../../checks/pkg-unowned/README.md) | 어떤 패키지도 설치하지 않은 시스템 경로의 프로그램 | T1036 | 정보 – 알려진 악성 |
@@ -306,7 +325,7 @@ sudo spoor uninstall          # 서비스, 설정, 기준값 삭제
 | [systemd-units](../../checks/systemd-units/README.md) | 시스템 전체 systemd 서비스, 타이머, drop-in | T1543.002, T1053.006 | 정보 – 의심 |
 | [temp-files](../../checks/temp-files/README.md) | `/tmp`, `/var/tmp`, `/dev/shm`, `/dev`에 놓인 프로그램, 드로퍼 스크립트, 채굴 설정 | T1036.005, T1564.001, T1105 | 확인 필요 – 알려진 악성 |
 | [user-autostart](../../checks/user-autostart/README.md) | 사용자별 systemd 유닛과 데스크톱 자동 시작 항목 | T1543.002, T1547.013 | 정보 – 의심 |
-| [webshell](../../checks/webshell/README.md) | 웹 루트의 웹셸 | T1505.003 | 확인 필요 – 의심 |
+| [webshell](../../checks/webshell/README.md) | 웹 루트의 웹셸, 모든 페이지 앞에서 파일을 실행하게 하는 PHP 설정(`php.ini`, `.user.ini`, `.htaccess`의 `auto_prepend_file`) | T1505.003 | 확인 필요 – 의심 |
 | [writable-exec](../../checks/writable-exec/README.md) | root가 자동으로 실행하는데 일반 사용자가 바꿀 수 있는 프로그램과 스크립트 | T1574.010, T1574.005 | 정보 – 의심 |
 
 "알려진 악성"은 파일의 SHA-256이 알려진 악성코드 목록에 있을 때만 줍니다. "실행 중인
@@ -322,7 +341,7 @@ sudo spoor scan --sarif > spoor.sarif     # SARIF 2.1.0, 코드 스캐닝 대시
 종료 코드는 텍스트 출력과 같습니다. 필드 설명: [docs/output.md](../output.md)(영어).
 
 커널이 장악되었을 수 있다면 그 디스크(또는 스냅숏)를 다른 리눅스 컴퓨터에 읽기 전용으로
-마운트하고 거기서 점검하세요. 실행 중인 시스템이 필요한 검사는 건너뛰고 27개 중 22개가
+마운트하고 거기서 점검하세요. 실행 중인 시스템이 필요한 검사는 건너뛰고 30개 중 24개가
 실행됩니다.
 
 ```sh

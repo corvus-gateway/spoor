@@ -23,7 +23,9 @@ From the repository root, with Go and Docker:
 sh tools/termsvg/demo.sh
 ```
 
-[`demo.sh`](demo.sh) builds spoor, plants three harmless stand-in traces in a
+[`demo.sh`](demo.sh) builds spoor (the report header shows the newest tag;
+`SPOOR_DEMO_VERSION=0.2.0 sh tools/termsvg/demo.sh` sets it for a release that is not
+tagged yet), plants three harmless stand-in traces in a
 throwaway `debian:12` container (a second UID 0 account `toor`, a cron line in
 `/etc/cron.d/php-update` that pipes a download from 192.0.2.10, a TEST-NET
 address, to `sh`, and an extra SSH key for root), runs `spoor scan` and

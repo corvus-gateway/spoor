@@ -12,7 +12,7 @@ priorities change with user feedback. Ideas are welcome in
 
 | Version | Target | Contents | Gate to the next step |
 | --- | --- | --- | --- |
-| **0.1 First scan** | March 2027 | `spoor scan` with 27 checks; Debian, Ubuntu and RHEL family; text and JSON output with exit codes; `npx spoor-cli`, `curl ... run.sh`, release binaries | No Suspicious or Known malicious finding on clean Debian 12, Ubuntu 24.04, Rocky 9 and Alma 9 images; every planted [PANIX](https://github.com/Aegrah/PANIX)-style trace detected |
+| **0.1 First scan** | March 2027 | `spoor scan` with 30 checks; Debian, Ubuntu and RHEL family; text and JSON output with exit codes; `npx spoor-cli`, `curl ... run.sh`, release binaries | No Suspicious or Known malicious finding on clean Debian 12, Ubuntu 24.04, Rocky 9 and Alma 9 images; every planted [PANIX](https://github.com/Aegrah/PANIX)-style trace detected |
 | **0.2 Watch and alerts** | May 2027 | `spoor accept` (signed baseline); `spoor enable` / `disable` / `status`; realtime watching (inotify) and a daily scan; alerts by mail, Telegram, Discord, Slack, ntfy, webhook | 10 real servers for 2 weeks with at most one unnecessary alert per week |
 | **0.3 Easy install** | July 2027 | Our own signed APT and RPM repositories (`apt install spoor`, `dnf install spoor`, updates with the system); Docker offline scan; login records from `auth.log`/`secure`; optional YARA rules; SARIF output | Integration tests on 3 distributions; first result within 5 minutes of installing |
 | **1.0 Stable** | September 2027 | Documentation in Korean and English; an external security review; a second maintainer; signed releases with SLSA provenance | |
@@ -26,7 +26,9 @@ The first release already contains much of 0.2 and 0.3:
   without systemd); alerts to mail, Telegram, Discord, Slack, ntfy, webhooks and the system log;
   package updates filtered out of alerts.
 - **From 0.3:** the Docker image that scans the host read-only, offline scans of a mounted disk
-  (`--root`), SARIF output, and `.deb`/`.rpm` packages on GitHub Releases with an install script.
+  (`--root`), SARIF output, `.deb`/`.rpm` packages on GitHub Releases with an install script,
+  and login records: the `login-records` check reads `auth.log`/`secure`, the systemd journal,
+  wtmp and btmp (0.2.0).
 - **From 1.0:** releases signed with cosign (keyless), with SBOMs and GitHub build provenance;
   the interface and the main documents in Korean and English.
 
@@ -35,7 +37,7 @@ done.
 
 ## Still open
 
-- **0.3:** the APT and RPM repositories, `auth.log` login records and optional YARA rules.
+- **0.3:** the APT and RPM repositories and optional YARA rules.
 - **1.0:** finding texts in Korean, the external security review, a second maintainer, SLSA
   provenance level documented and verified.
 
@@ -55,4 +57,4 @@ Zero false positives on clean images is checked on every pull request
 
 To keep spoor small and easy to trust, these are out of scope for now: blocking or removing
 anything, scanning inside container images, memory analysis, log analysis beyond login records,
-eBPF-based monitoring, a central server for many machines, and Windows or macOS.
+using eBPF to monitor, a central server for many machines, and Windows or macOS.

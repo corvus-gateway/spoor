@@ -30,6 +30,11 @@ type verdict struct {
 	bad string
 	// badLine is the command line bad is about.
 	badLine string
+	// badProgram is the program or script bad is about, when it is one
+	// file with an absolute path ("" otherwise). It goes into the finding
+	// as evidence, so that what other checks say about the same file
+	// (it lies in /tmp, anyone can create it) is shown as related.
+	badProgram string
 	// weak are the weaker heuristic hits (worth a look, not an alarm).
 	weak []heur.Hit
 	// weakLine is the first line with a weak hit.
@@ -49,7 +54,7 @@ func (v *verdict) merge(o verdict) {
 		v.foreign = o.foreign
 	}
 	if v.bad == "" {
-		v.bad, v.badLine = o.bad, o.badLine
+		v.bad, v.badLine, v.badProgram = o.bad, o.badLine, o.badProgram
 	}
 	if len(v.weak) == 0 {
 		v.weakLine = o.weakLine
@@ -287,7 +292,7 @@ func (a *analyzer) shell(text string, depth int) verdict {
 			if ok && isShell && code != "" && depth < 3 {
 				iv := a.shell(code, depth+1)
 				if iv.bad != "" && v.bad == "" {
-					v.bad, v.badLine = iv.bad, shown
+					v.bad, v.badLine, v.badProgram = iv.bad, shown, iv.badProgram
 				}
 				if iv.active != "" && v.active == "" {
 					v.active = shown
@@ -329,12 +334,12 @@ func (a *analyzer) shell(text string, depth int) verdict {
 			p = path.Clean(p)
 			switch {
 			case systemdunits.BadLocation(p):
-				v.bad, v.badLine = "starts "+p+", a program kept in "+locationWord(p), shown
+				v.bad, v.badLine, v.badProgram = "starts "+p+", a program kept in "+locationWord(p), shown, p
 			case contains(downloads, p):
-				v.bad, v.badLine = "downloads a file to "+p+" and then runs it", shown
+				v.bad, v.badLine, v.badProgram = "downloads a file to "+p+" and then runs it", shown, p
 			case depth < 2:
 				if why := a.follow(p, depth); why != "" {
-					v.bad, v.badLine = "runs "+p+", which "+why, shown
+					v.bad, v.badLine, v.badProgram = "runs "+p+", which "+why, shown, p
 				}
 			}
 		}

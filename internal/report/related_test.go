@@ -441,12 +441,19 @@ func TestLimitNoteWording(t *testing.T) {
 		"redis-abuse: more than 100 findings; the rest were left out",
 		"temp-files: 2 directories in /tmp have more than 5000 entries; in each, the first 5000 were checked and, of the rest, only directories and files with a hidden or disguised name",
 		"writable-exec: more than 300 findings; the rest were left out",
+		"login-records: the text logs are larger than 200 MB; only the newest 200 MB were read (oldest line read: 2026-11-02 04:10 UTC)",
+		"login-records: the journal is larger than the read limit; only its newest files were read (oldest entry read: 2026-10-01 00:00 UTC)",
+		"login-records: more than 50000 source addresses in the logs; 120 lines of further addresses were not followed",
+		"login-records: 31 accounts have logins; the 20 most recent are listed",
+		"packet-sniffers: 2 raw or packet socket(s) are held by a process outside this container; run spoor on the host to judge them",
+		"packet-sniffers: more than 64 network namespaces; the rest were not read",
 	}
 	done := []string{
 		"file-attrs: read the flags of 5120 files and directories",
 		"hidden-proc: probed PIDs 1-4194304 (kill) in 1.2s",
 		"pkg-tampered: compared 4716 program and library files with the dpkg database",
 		"webshell: examined 18043 script files in /var/www",
+		"login-records: read /var/log/auth.log and its rotated files: 5120 failed password attempts from 310 addresses, 44 accepted logins",
 	}
 	var checks []scan.CheckRun
 	for _, n := range append(append([]string{}, limits...), done...) {

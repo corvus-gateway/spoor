@@ -30,7 +30,7 @@ func TestRelateBounded(t *testing.T) {
 	fs = append(fs, check.Finding{Check: "redis-abuse", Key: "k", ID: "redis-abuse-1", Severity: check.Suspicious, Path: "/var/spool/cron/root"})
 	start := time.Now()
 	relate(fs)
-	if d := time.Since(start); d > 5*time.Second {
+	if d := time.Since(start); d > timeLimit(5*time.Second) {
 		t.Errorf("relate took %s for %d findings", d, len(fs))
 	}
 	total := 0
@@ -59,7 +59,7 @@ func TestRelateBounded(t *testing.T) {
 	// however the lists were cut, all of them are one object
 	start = time.Now()
 	group, objects := Objects(fs)
-	if d := time.Since(start); d > 5*time.Second {
+	if d := time.Since(start); d > timeLimit(5*time.Second) {
 		t.Errorf("Objects took %s", d)
 	}
 	if want := 1 + n; objects != want {
@@ -127,7 +127,13 @@ func TestRelateHostileValues(t *testing.T) {
 // its own PID: no finding is about another's process, and finding that out
 // must not take the square of their number.
 func TestRelateManyProcessesOneProgram(t *testing.T) {
-	const n = 20000
+	// The race detector makes this loop many times slower (26 s for 40000
+	// findings on a busy 3-core machine against 2.4 s without it), so the
+	// timed run is smaller there; a quadratic algorithm still fails it.
+	n, limit := 20000, timeLimit(10*time.Second)
+	if raceDetector {
+		n = 5000
+	}
 	var fs []check.Finding
 	for _, chk := range []string{"listening-ports", "outbound-conn"} {
 		for i := 0; i < n; i++ {
@@ -137,7 +143,7 @@ func TestRelateManyProcessesOneProgram(t *testing.T) {
 	}
 	start := time.Now()
 	relate(fs)
-	if d := time.Since(start); d > 10*time.Second {
+	if d := time.Since(start); d > limit {
 		t.Errorf("relate took %s for %d findings", d, len(fs))
 	}
 	for i, f := range fs[:n] {

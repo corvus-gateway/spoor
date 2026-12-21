@@ -522,6 +522,9 @@ var limitWords = []string{
 	"not graded", "not reported", "not examined", "only the first", "are reported", "stopped after",
 	"stopped at", "skipped", "left out", "of the rest", "unavailable", "timed out", "time limit",
 	"no package database", "no malware hashes", "run as root", "without root",
+	// wording of the login-records and packet-sniffers checks
+	"only the newest", "only its newest", "not followed", "not searched", "were not read",
+	"are listed", "run spoor on the host",
 }
 
 // limitNotes returns the notes of checks that say the scan was partial, one

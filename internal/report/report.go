@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -31,7 +32,22 @@ type TextOptions struct {
 	// header fields with "·"; otherwise spoor's own decoration is ASCII
 	// (= - |). Finding texts are printed as they are.
 	Unicode bool
+	// Summary prints only the header and the summary box (cron mails, a
+	// quick look). Counts, verdict and exit code are those of the full
+	// report.
+	Summary bool
+	// MinGrade hides the findings below this grade from the list (they
+	// still count in the summary). The zero value shows Needs review and
+	// above; Info items are listed only with ShowAll.
+	MinGrade check.Severity
 }
+
+// maxAlso bounds the related findings listed under one finding, and
+// maxNotes the lines of the notes block.
+const (
+	maxAlso  = 8
+	maxNotes = 5
+)
 
 // DefaultWidth is the report width when stdout is not a terminal.
 const DefaultWidth = 80
@@ -264,9 +280,11 @@ func UTF8Locale() bool {
 }
 
 // Text writes the human report: a header, the findings grouped by grade
-// (worst first, numbered), notes about hidden items and failed checks, and
-// last a summary box with the counts, a one-line verdict and next steps, so
-// the verdict is on screen when the scan ends.
+// (worst first, numbered; findings about the same object next to each other
+// and pointing at each other with an "also:" line), notes about hidden
+// items, failed checks and what the scan could not look at, and last a
+// summary box with the counts, a one-line verdict and next steps, so the
+// verdict is on screen when the scan ends.
 func Text(w io.Writer, r *scan.Result, o TextOptions) error {
 	p := &printer{o: o, w: o.Width, dbl: "=", sg: "-", dash: " - ", dot: " | "}
 	if p.w <= 0 {
@@ -300,7 +318,7 @@ func Text(w io.Writer, r *scan.Result, o TextOptions) error {
 	p.wrap(" ", 1, 1, seg{text: fmt.Sprintf("%d %s%s%s", ran, L("checks"), p.dot, r.Duration.Round(100*time.Millisecond)), code: dim})
 	p.rule()
 
-	if o.NotRoot {
+	if o.NotRoot && !o.Summary {
 		p.nl()
 		p.wrap(p.c(yellow, "!"), 1, 2, seg{text: L("run as root"), code: yellow, gap: 1})
 	}
@@ -309,19 +327,35 @@ func Text(w io.Writer, r *scan.Result, o TextOptions) error {
 	order := []check.Severity{check.Malicious, check.Suspicious, check.Review, check.Info}
 	var shown []check.Finding
 	for _, s := range order {
-		if s == check.Info && !o.ShowAll {
+		if o.Summary || (s == check.Info && !o.ShowAll) || (s != check.Info && s < o.MinGrade) {
 			continue
 		}
+		var sec []check.Finding
 		for _, f := range r.Findings {
 			if f.Severity == s {
-				shown = append(shown, f)
+				sec = append(sec, f)
 			}
 		}
+		// findings about one object stand together, at the place of the
+		// first of them; everything else keeps its order (check, key)
+		group, _ := scan.Objects(sec)
+		idx := make([]int, len(sec))
+		for i := range idx {
+			idx[i] = i
+		}
+		sort.SliceStable(idx, func(a, b int) bool { return group[idx[a]] < group[idx[b]] })
+		for _, i := range idx {
+			shown = append(shown, sec[i])
+		}
+	}
+	numOf := make(map[string]int, len(shown)) // finding ID -> its number in the report
+	for i, f := range shown {
+		numOf[f.ID] = i + 1
 	}
 	numW := width(fmt.Sprintf("[%d]", len(shown)))
 	indent := numW + 1
 	lw := 0
-	for _, k := range []string{"why", "check", "normal"} {
+	for _, k := range []string{"why", "check", "normal", "also"} {
 		lw = max(lw, width(L(k)+":"))
 	}
 	valCol := indent + lw + 1
@@ -353,6 +387,33 @@ func Text(w io.Writer, r *scan.Result, o TextOptions) error {
 		if f.Benign != "" {
 			p.wrap(label("normal"), valCol, valCol, seg{text: f.Benign, code: dim})
 		}
+		// the other findings about the same file or process, by number
+		var also []string
+		hidden := 0
+		for _, id := range f.Related {
+			k, ok := numOf[id]
+			switch {
+			case !ok || len(also) == maxAlso:
+				hidden++
+			default:
+				g := shown[k-1]
+				also = append(also, fmt.Sprintf("[%d] %s (%s)", k, g.Check, strings.ToLower(L(g.Severity.String()))))
+			}
+		}
+		if len(also) > 0 {
+			segs := make([]seg, 0, len(also)+1)
+			for j, a := range also {
+				if j < len(also)-1 || hidden > 0 {
+					a += ","
+				}
+				segs = append(segs, seg{text: a, code: dim, gap: 1, keep: true})
+			}
+			if hidden > 0 {
+				segs = append(segs, seg{text: L("also more", hidden), code: dim, gap: 1, keep: true})
+			}
+			segs[0].gap = 0
+			p.wrap(label("also"), valCol, valCol, segs...)
+		}
 	}
 
 	// notes
@@ -363,9 +424,21 @@ func Text(w io.Writer, r *scan.Result, o TextOptions) error {
 			notes = true
 		}
 	}
-	if n := len(r.Accepted); n > 0 {
+	if n := len(r.Accepted); n > 0 && !o.Summary {
 		note()
 		p.wrap("", 0, 0, seg{text: L("hidden accepted", n), code: dim})
+	}
+	if !o.Summary && o.MinGrade > check.Review {
+		below := 0
+		for _, f := range r.Findings {
+			if f.Severity != check.Info && f.Severity < o.MinGrade {
+				below++
+			}
+		}
+		if below > 0 {
+			note()
+			p.wrap("", 0, 0, seg{text: L("hidden below", below), code: dim})
+		}
 	}
 
 	var failed, skipped []scan.CheckRun
@@ -388,7 +461,7 @@ func Text(w io.Writer, r *scan.Result, o TextOptions) error {
 			fmt.Fprintf(&p.b, "  %s: %s\n", cr.ID, msg)
 		}
 	}
-	if o.Verbose {
+	if o.Verbose && !o.Summary {
 		if len(skipped) > 0 {
 			p.nl()
 			p.b.WriteString(L("skipped") + ":\n")
@@ -410,18 +483,117 @@ func Text(w io.Writer, r *scan.Result, o TextOptions) error {
 				fmt.Fprintf(&p.b, "      %s\n", p.c(dim, n))
 			}
 		}
-	} else if len(r.Warnings) > 0 {
+	} else if len(r.Warnings) > 0 && !o.Summary {
 		note()
 		p.b.WriteString(p.c(dim, fmt.Sprintf("%d %s (-v)", len(r.Warnings), L("warnings"))) + "\n")
 	}
+	// what the scan could not look at: with -v every note is listed above
+	limits := limitNotes(r.Checks)
+	if len(limits) > 0 && !o.Verbose && !o.Summary {
+		p.nl()
+		p.wrap("", 0, 0, seg{text: L("notes"), code: yellow})
+		for i, n := range limits {
+			if i == maxNotes {
+				p.b.WriteString("  " + p.c(dim, L("notes more", len(limits)-maxNotes)) + "\n")
+				break
+			}
+			p.b.WriteString("  " + p.c(dim, p.cut(n, p.w-2)) + "\n")
+		}
+	}
 
-	p.summary(r, len(failed))
+	partial := 0
+	if o.Summary {
+		partial = len(limits)
+	}
+	p.summary(r, len(failed), partial)
 	_, err := io.WriteString(w, p.b.String())
 	return err
 }
 
-// summary writes the closing box: counts, verdict, caveat, next steps.
-func (p *printer) summary(r *scan.Result, failed int) {
+// limitWords mark a check's note as saying that something was not looked
+// at, as opposed to a note about what was done ("compared 4716 files").
+// Notes are free text, so this is by wording; a note that is missed here is
+// still shown with -v and is in the JSON output.
+var limitWords = []string{
+	"could not", "cannot", "can not", "not readable", "unreadable", "permission denied",
+	"not checked", "not looked at", "not hashed", "not entered", "not verified", "not compared",
+	"not graded", "not reported", "only the first", "are reported", "stopped after", "skipped",
+	"unavailable", "timed out", "no package database", "run as root", "without root",
+}
+
+// limitNotes returns the notes of checks that say the scan was partial, one
+// line each, in check order. The same remark made by several checks (two
+// checks met the same unreadable directory) is given once, with the names
+// of all of them in front.
+func limitNotes(checks []scan.CheckRun) []string {
+	type entry struct {
+		ids  []string
+		body string
+	}
+	var list []*entry
+	at := map[string]*entry{}
+	for _, cr := range checks {
+		for _, n := range cr.Notes {
+			low := strings.ToLower(n)
+			hit := false
+			for _, w := range limitWords {
+				if strings.Contains(low, w) {
+					hit = true
+					break
+				}
+			}
+			if !hit {
+				continue
+			}
+			body := strings.Join(strings.Fields(strings.TrimPrefix(n, cr.ID+": ")), " ")
+			e := at[body]
+			if e == nil {
+				e = &entry{body: body}
+				at[body] = e
+				list = append(list, e)
+			}
+			if len(e.ids) == 0 || e.ids[len(e.ids)-1] != cr.ID {
+				e.ids = append(e.ids, cr.ID)
+			}
+		}
+	}
+	out := make([]string, len(list))
+	for i, e := range list {
+		out[i] = strings.Join(e.ids, ", ") + ": " + e.body
+	}
+	return out
+}
+
+// cut shortens s to at most room columns, ending in an ellipsis when
+// something was left out.
+func (p *printer) cut(s string, room int) string {
+	if width(s) <= room {
+		return s
+	}
+	end := "..."
+	if p.o.Unicode {
+		end = "…"
+	}
+	room -= width(end)
+	w := 0
+	for i, r := range s {
+		rw := 1
+		if wide(r) {
+			rw = 2
+		}
+		if w+rw > room {
+			return strings.TrimRight(s[:i], " ") + end
+		}
+		w += rw
+	}
+	return s
+}
+
+// summary writes the closing box: counts, how many separate objects the
+// findings are about, verdict, caveats, next steps. partial is the number
+// of notes about things the scan could not look at when they were not
+// listed above the box (--summary).
+func (p *printer) summary(r *scan.Result, failed, partial int) {
 	L := p.L
 	p.nl()
 	p.rule()
@@ -433,6 +605,24 @@ func (p *printer) summary(r *scan.Result, failed int) {
 			row = p.c(sevColor(s)+bold, row)
 		}
 		p.b.WriteString(row + "\n")
+	}
+	// several checks reporting one file make the counts look worse than
+	// the server is: say how many separate things there are to look at
+	var graded []check.Finding
+	for _, f := range r.Findings {
+		if f.Severity > check.Info {
+			graded = append(graded, f)
+		}
+	}
+	if _, objects := scan.Objects(graded); objects < len(graded) {
+		text := L("objects", len(graded), objects)
+		if objects == 1 {
+			text = L("objects 1", len(graded))
+		}
+		if !p.o.Summary {
+			text += " " + L("objects also", L("also"))
+		}
+		p.wrap("   ", 3, 3, seg{text: text, code: dim})
 	}
 
 	p.nl()
@@ -457,6 +647,12 @@ func (p *printer) summary(r *scan.Result, failed int) {
 		p.wrap(" ", 1, 1, seg{text: L("failed 1"), code: yellow})
 	case failed > 1:
 		p.wrap(" ", 1, 1, seg{text: L("failed n", failed), code: yellow})
+	}
+	switch {
+	case partial == 1:
+		p.wrap(" ", 1, 1, seg{text: L("partial 1"), code: yellow})
+	case partial > 1:
+		p.wrap(" ", 1, 1, seg{text: L("partial n", partial), code: yellow})
 	}
 	worst, any := r.Worst()
 	if !any || worst < check.Suspicious {
@@ -587,7 +783,7 @@ func plainResult(r *scan.Result) *scan.Result {
 	c.Findings = make([]check.Finding, len(r.Findings))
 	for i, f := range r.Findings {
 		f.ID, f.Title, f.Reason, f.Verify, f.Benign = plain(f.ID), plain(f.Title), plain(f.Reason), plain(f.Verify), plain(f.Benign)
-		f.Attack = plainAll(f.Attack)
+		f.Attack, f.Related = plainAll(f.Attack), plainAll(f.Related)
 		c.Findings[i] = f
 	}
 	c.Checks = make([]scan.CheckRun, len(r.Checks))

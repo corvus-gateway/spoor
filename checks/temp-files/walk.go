@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -141,11 +142,32 @@ func (w *walker) notes() {
 		if os.Geteuid() != 0 {
 			hint = " (spoor is not running as root)"
 		}
-		ctx.Note("temp-files: %d directories and %d files in %s could not be read and were not checked%s", w.denied, w.unreadable, root, hint)
+		var what []string
+		if w.denied > 0 {
+			what = append(what, count(w.denied, "directory", "directories"))
+		}
+		if w.unreadable > 0 {
+			what = append(what, count(w.unreadable, "file", "files"))
+		}
+		was := "were"
+		if w.denied+w.unreadable == 1 {
+			was = "was"
+		}
+		ctx.Note("temp-files: %s in %s could not be read and %s not checked%s", strings.Join(what, " and "), root, was, hint)
 	}
-	if w.young > 0 {
+	if w.young == 1 {
+		ctx.Note("temp-files: 1 program in %s changed less than %d minutes ago and is not reported yet (build tools create and delete such files; a program that stays is reported by the next scan)", root, int(dormantAfter.Minutes()))
+	} else if w.young > 1 {
 		ctx.Note("temp-files: %d programs in %s changed less than %d minutes ago and are not reported yet (build tools create and delete such files; a program that stays is reported by the next scan)", w.young, root, int(dormantAfter.Minutes()))
 	}
+}
+
+// count returns "1 file" or "3 files".
+func count(n int, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return strconv.Itoa(n) + " " + many
 }
 
 func (w *walker) dir(d dirState) {

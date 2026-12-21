@@ -58,6 +58,7 @@ func applyBaseline(g *globals, res *scan.Result) {
 	if errors.Is(err, state.ErrTampered) {
 		res.Findings = append(res.Findings, tamperFinding(g))
 		scan.SortFindings(res.Findings)
+		res.Relate()
 		res.Recount()
 		return
 	}
@@ -69,6 +70,8 @@ func applyBaseline(g *globals, res *scan.Result) {
 		return
 	}
 	res.Findings, res.Accepted = bl.Split(res.Findings)
+	// accepted findings are hidden: nothing shown may point at them
+	res.Relate()
 	res.Recount()
 }
 
@@ -99,8 +102,20 @@ func cmdScan(g *globals, args []string) int {
 	noBaseline := fs.Bool("no-baseline", false, "show accepted findings too")
 	noSave := fs.Bool("no-save", false, "do not save the result used by spoor accept")
 	ascii := fs.Bool("ascii", false, "draw the report with ASCII characters only (default when the locale is not UTF-8)")
+	var summary bool
+	fs.BoolVar(&summary, "summary", false, "print only the header and the summary box (for cron mails); the exit code does not change")
+	fs.BoolVar(&summary, "q", false, "short for --summary")
+	minGrade := check.Review
+	fs.Func("min-grade", "list only findings of this grade and worse in the text report: review (default), suspicious or malicious; info is the same as --all. Counts and the exit code do not change", func(s string) error {
+		v, err := check.ParseSeverity(s)
+		minGrade = v
+		return err
+	})
 	if _, err := parse(fs, args); err != nil {
 		return flagErr(err)
+	}
+	if minGrade == check.Info {
+		*all = true
 	}
 	res, _, err := runScan(g, &sf, true)
 	if err != nil {
@@ -130,6 +145,7 @@ func cmdScan(g *globals, args []string) int {
 		opts := report.TextOptions{
 			Color: color, ShowAll: *all, Verbose: *verbose, Lang: g.lang, NotRoot: os.Geteuid() != 0,
 			Width: report.TermWidth(os.Stdout), Unicode: !*ascii && report.UTF8Locale(),
+			Summary: summary, MinGrade: minGrade,
 		}
 		if err := report.Text(g.stdout, res, opts); err != nil {
 			return exitError

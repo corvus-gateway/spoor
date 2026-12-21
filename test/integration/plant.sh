@@ -268,8 +268,9 @@ echo 'AddType application/x-httpd-php .jpg' >/var/www/html/wp-content/uploads/.h
 # Droppers run "chattr +i" on their cron files, keys and programs so that cleanup
 # fails, and keep a copy of chattr under another name. The flag is set ONLY on files
 # in a tmpfs: a locked file in the container's own layer cannot be deleted by docker
-# when it removes the container. run.sh mounts a tmpfs on /root/.ssh for this and
-# gives the container CAP_LINUX_IMMUTABLE. Last, so nothing above trips over the lock.
+# when it removes the container. run.sh mounts a tmpfs on /root/.ssh and on
+# /etc/cron.d for this and gives the container CAP_LINUX_IMMUTABLE. Last, so nothing
+# above trips over the lock.
 lock() { # lock <name> <file>
 	if [ "$(stat -f -c %T "$2" 2>/dev/null)" != tmpfs ]; then
 		echo "SKIP $1 $2 is not on a tmpfs"
@@ -281,6 +282,8 @@ lock() { # lock <name> <file>
 		echo "SKIP $1 chattr +i refused (no CAP_LINUX_IMMUTABLE, or a tmpfs without inode flags: Linux before 6.0)"
 	fi
 }
+step "cron.d job locked with chattr +i"
+lock lockedcron /etc/cron.d/sysupdate
 step "authorized_keys locked with chattr +i"
 lock lockedkeys /root/.ssh/authorized_keys
 step "program in /dev/shm locked with chattr +i"

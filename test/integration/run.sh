@@ -267,6 +267,7 @@ webshell|suspicious|/var/www/html/wp-cache.php|PHP web shell eval($_POST)
 webshell|suspicious|wp-content/uploads/.htaccess|uploads .htaccess running .jpg as PHP
 listening-ports|suspicious|socat|socat bind shell on port 4444
 listening-ports|suspicious|/etc/kinsing|renamed listener in /etc on port 4445
+file-attrs|suspicious|@lockedcron|cron.d job locked with chattr +i
 file-attrs|suspicious|@lockedkeys|authorized_keys locked with chattr +i
 file-attrs|suspicious|@lockedprog|program in /dev/shm locked with chattr +i
 file-attrs|suspicious|@chattrcopy|renamed copy of chattr'
@@ -280,10 +281,16 @@ case " $PARTS " in *" detect "*)
 	say "-- 3. detection on $IMAGE"
 	c=spoor-test-it-$SLUG-detect-$RUNID
 	# chattr needs CAP_LINUX_IMMUTABLE, which docker drops by default. plant.sh sets
-	# the immutable flag only on files in a tmpfs (/root/.ssh here, and /dev/shm):
-	# a locked file in the container's own layer would make docker fail to remove
-	# the container.
-	start "$c" "$DETECT_IMAGE" --cap-add LINUX_IMMUTABLE --tmpfs /root/.ssh:rw,nosuid,nodev,mode=700
+	# the immutable flag only on files in a tmpfs (/root/.ssh and /etc/cron.d here,
+	# and /dev/shm): a locked file in the container's own layer would make docker
+	# fail to remove the container.
+	start "$c" "$DETECT_IMAGE" --cap-add LINUX_IMMUTABLE --tmpfs /root/.ssh:rw,nosuid,nodev,mode=700 \
+		--tmpfs /etc/cron.d:rw,nosuid,nodev,mode=755
+	# The tmpfs hides the image's own /etc/cron.d: put the packaged cron files back,
+	# unchanged, from a second container of the same image.
+	# shellcheck disable=SC2086
+	docker run --rm --name "spoor-test-it-$SLUG-crond-$RUNID" $LABELS "$DETECT_IMAGE" tar -C /etc/cron.d -cf - . 2>/dev/null |
+		docker exec -i "$c" tar -C /etc/cron.d -xpf - 2>/dev/null || say "  (packaged /etc/cron.d files not restored)"
 	start_services "$c"
 	docker exec -i "$c" sh -s <"$HERE/plant.sh" >"$WORK/plant.log" 2>&1 || {
 		cat "$WORK/plant.log"

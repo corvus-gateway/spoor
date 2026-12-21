@@ -60,8 +60,12 @@ type hit struct {
 	target
 	flags   uint32
 	program bool         // execute bit or ELF header
+	elf     bool         // ELF header: a compiled program or library
 	pkg     pkgdb.Result // regular files, when the package database is known
-	sev     check.Severity
+	// packagedDir: a locked directory in which every entry is a packaged,
+	// unchanged file (or which is empty).
+	packagedDir bool
+	sev         check.Severity
 }
 
 // Run reads the flags of the listed places and looks at chattr and lsattr.
@@ -76,7 +80,7 @@ func (c Check) Run(ctx *check.Context) ([]check.Finding, error) {
 		return nil, err
 	}
 	for _, d := range col.capped {
-		ctx.Note("file-attrs: more than %d entries under %s; the rest were not looked at", maxWalk, d)
+		ctx.Note("file-attrs: %s; the rest were not looked at", d)
 	}
 
 	var (
@@ -160,12 +164,17 @@ func head(ctx *check.Context, p string, n int) []byte {
 func (c Check) judge(ctx *check.Context, t target, fl uint32) hit {
 	h := hit{target: t, flags: fl}
 	if !t.dir {
-		h.program = t.info.Mode().Perm()&0o111 != 0 || isELF(ctx, t.path)
+		h.elf = isELF(ctx, t.path)
+		h.program = h.elf || t.info.Mode().Perm()&0o111 != 0
 		if ctx.Pkg.Known() {
 			h.pkg = ctx.Pkg.Verify(t.path)
 		}
 	}
 	unchanged := h.pkg.Status == pkgdb.Match
+	if t.dir && t.cl == clPersist {
+		unchanged = allPackaged(ctx, t.path)
+		h.packagedDir = unchanged
+	}
 	switch t.cl {
 	case clPersist:
 		h.sev = check.Suspicious
@@ -183,7 +192,7 @@ func (c Check) judge(ctx *check.Context, t target, fl uint32) hit {
 		if h.program {
 			h.sev = check.Suspicious
 		}
-	case clSysProg:
+	case clSysProg, clSystem:
 		h.sev = check.Review
 		if h.program && ctx.Pkg.Known() && (h.pkg.Status == pkgdb.NotOwned || h.pkg.Status == pkgdb.Mismatch) {
 			h.sev = check.Suspicious
@@ -193,8 +202,70 @@ func (c Check) judge(ctx *check.Context, t target, fl uint32) hit {
 		if h.program {
 			h.sev = check.Review
 		}
+	case clRunning:
+		// A program that runs now and cannot be deleted. Only the
+		// packaged copy, unchanged, is less than that.
+		h.sev = check.Suspicious
+		if unchanged || underLocal(t.path) {
+			// Under /opt and /usr/local the grade is the one of a locked
+			// program there (some agents lock their own files).
+			h.sev = check.Review
+		}
+	case clUserStart:
+		h.sev = check.Review
+	case clEtc:
+		// /etc holds configuration; a compiled program or library there
+		// that was also locked is a miner's layout (/etc/sysupdate,
+		// /etc/libsystem.so). The grade follows from what the file is and
+		// what the package database says, never from its name.
+		h.sev = check.Review
+		if h.elf && ctx.Pkg.Known() && (h.pkg.Status == pkgdb.NotOwned || h.pkg.Status == pkgdb.Mismatch) {
+			h.sev = check.Suspicious
+		}
+	case clHome:
+		// Only root can set the flag, so nothing in a home directory is
+		// locked by its user. Packages install nothing there.
+		switch {
+		case h.elf && !unchanged:
+			h.sev = check.Suspicious
+		case h.program || t.dir:
+			h.sev = check.Review
+		default:
+			h.sev = check.Info
+		}
 	}
 	return h
+}
+
+// maxDirEntries bounds the entries verified to decide what a locked
+// directory protects.
+const maxDirEntries = 200
+
+// allPackaged reports whether a locked directory holds nothing but files
+// that are byte for byte what their packages installed (or nothing at
+// all): then the lock protects nothing an intruder wrote. A link, a
+// subdirectory, a file without a recorded hash or too many entries make it
+// false.
+func allPackaged(ctx *check.Context, dir string) bool {
+	if !ctx.Pkg.Known() {
+		return false
+	}
+	ents, err := ctx.Root.ReadDir(dir)
+	if err != nil || len(ents) > maxDirEntries {
+		return false
+	}
+	for _, e := range ents {
+		if !e.Type().IsRegular() || ctx.Pkg.Verify(path.Join(dir, e.Name())).Status != pkgdb.Match {
+			return false
+		}
+	}
+	return true
+}
+
+// underLocal reports whether p lies under /opt or /usr/local, where
+// software installed without a package lives.
+func underLocal(p string) bool {
+	return strings.HasPrefix(p, "/opt/") || strings.HasPrefix(p, "/usr/local/")
 }
 
 // report turns hits into findings: the account files as one finding, many
@@ -310,7 +381,11 @@ func finding(ctx *check.Context, h hit, combined bool) check.Finding {
 		}
 	}
 	what := h.what
-	if h.program && what == "file" {
+	switch {
+	case what != "file":
+	case h.elf && strings.Contains(path.Base(h.path), ".so"):
+		what = "library"
+	case h.program:
 		what = "program"
 	}
 	f := check.Finding{
@@ -333,6 +408,10 @@ func finding(ctx *check.Context, h hit, combined bool) check.Finding {
 			f.Reason = eff + " No package sets this flag: someone did, by hand or by script. The content is still what package " + h.pkg.File.Pkg +
 				" installed, so the lock does not protect something an intruder wrote; it may be part of locking a whole directory."
 		}
+		if h.packagedDir {
+			f.Reason = eff + " No package sets this flag: someone did, by hand or by script. Everything in the directory is still what its packages installed, so the lock does not protect something an intruder wrote; hardening tools lock such directories."
+			ev["content"] = "only unchanged package files"
+		}
 	case clConfig:
 		f.Reason = eff + " No package sets this flag. Intruders lock /etc/hosts after pointing update or security servers elsewhere, and PAM or SSH server files after weakening them; some administrators lock them as hardening."
 		f.Benign = hardening + unlockHint(h.path)
@@ -345,14 +424,47 @@ func finding(ctx *check.Context, h hit, combined bool) check.Finding {
 	case clTemp:
 		f.Reason = eff + " Nothing locks files in a temporary directory in normal operation. " + droppers
 		f.Benign = "Rare: someone testing chattr. " + unlockHint(h.path)
-	case clSysProg:
+	case clRunning:
+		f.Reason = eff + " A process is running from it right now. No package sets this flag: someone locked the program so that it cannot be removed. " + droppers
+		f.Benign = "A security agent that protects its own program, or an administrator who locked it. " + unlockHint(h.path)
+		if h.pkg.Status != pkgdb.Match && h.sev < check.Suspicious {
+			f.Reason = eff + " A process is running from it right now. Intruders lock their programs so they survive cleanup; some hosting panels and security agents also lock their own."
+		}
+		if h.pkg.Status == pkgdb.Match {
+			f.Reason = eff + " A process is running from it right now. The program is still what package " + h.pkg.File.Pkg +
+				" installed, but no package sets this flag, and with it the program cannot be updated."
+			f.Benign = hardening + unlockHint(h.path)
+		}
+	case clUserStart:
+		f.Reason = eff + " This file runs commands at every login of the account. Only root can set the flag. Administrators lock it for restricted accounts; intruders lock a start file after adding a command of their own."
+		f.Benign = "An administrator locked the start file of a restricted account (a common recipe for rbash or SFTP-only users). " + unlockHint(h.path)
+	case clEtc:
 		switch {
 		case h.dir:
-			f.Reason = eff + " With it no package can be installed or updated. Done by a few hardening scripts, and by intruders to keep removed or replaced tools from being reinstalled."
-		case h.sev >= check.Suspicious && h.pkg.Status == pkgdb.Mismatch:
-			f.Reason = eff + " The program also differs from the copy package " + h.pkg.File.Pkg + " installed: a replaced system tool that was locked so that reinstalling the package fails."
+			f.Reason = eff + " No package sets this flag. Intruders lock a directory so that the files they put there cannot be removed; some hardening tools lock configuration directories."
 		case h.sev >= check.Suspicious:
-			f.Reason = eff + " No package installed this program, and it was locked against removal. " + droppers
+			f.Reason = eff + " It is a compiled program or library, in /etc, where only configuration belongs, and no package installed this content. Cron miners keep their program and the library they load into every process there (/etc/sysupdate, /etc/libsystem.so) and lock them against removal."
+		default:
+			f.Reason = eff + " No package sets this flag: someone locked this file, by hand or by script. Miners lock their configuration and scripts in /etc so that cleanup fails; administrators and hardening tools lock configuration files they do not want changed."
+		}
+		f.Benign = hardening + unlockHint(h.path)
+	case clHome:
+		switch {
+		case h.sev >= check.Suspicious:
+			f.Reason = eff + " It is a compiled program in a home directory, and only root can set this flag. " + droppers
+			f.Benign = "Rare: an administrator who locked a program kept in a home directory. " + unlockHint(h.path)
+		default:
+			f.Reason = eff + " Only root can set this flag, so the account itself did not lock it. Intruders lock what they leave in home directories (often in hidden directories) so that it survives cleanup; administrators lock files of restricted accounts."
+			f.Benign = "An administrator locked it on purpose. " + unlockHint(h.path)
+		}
+	case clSysProg, clSystem:
+		switch {
+		case h.dir:
+			f.Reason = eff + " With it packages that keep files here cannot be installed or updated. Done by a few hardening scripts, and by intruders to keep what they put or replaced here from being removed or reinstalled."
+		case h.sev >= check.Suspicious && h.pkg.Status == pkgdb.Mismatch:
+			f.Reason = eff + " Its content also differs from what package " + h.pkg.File.Pkg + " installed: a replaced system file that was locked so that reinstalling the package fails."
+		case h.sev >= check.Suspicious:
+			f.Reason = eff + " No package installed it, and it was locked against removal. " + droppers
 		default:
 			f.Reason = eff + " Packages never set this flag, and with it the file cannot be updated. Intruders lock tools they replaced; a few hardening scripts lock programs such as su or passwd."
 		}
@@ -410,11 +522,12 @@ func folded(dir string, hs []hit) check.Finding {
 	if len(hs) > len(names) {
 		ex += ", ..."
 	}
+	short := strings.Join(names[:3], ", ") + ", ..."
 	return check.Finding{
 		Severity: hs[0].sev,
 		Key:      "attr-dir:" + dir + ":" + hs[0].sev.String(),
 		Path:     dir,
-		Title:    fmt.Sprintf("%d entries of %s are locked with the %s", len(hs), dir, flagWords(all)),
+		Title:    fmt.Sprintf("%d entries of %s are locked with the %s (%s)", len(hs), dir, flagWords(all), short),
 		Reason: "These files cannot be changed or deleted, even by root, until the flag is taken off. No package sets it: someone locked them, by hand or by script (chattr -R). " +
 			"Droppers lock cron jobs, start-up files and their programs this way so that cleanup fails with \"Operation not permitted\"; hardening tools lock whole directories too.",
 		Verify:      "lsattr -a " + check.Quote(dir),

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"io/fs"
 	"path"
 	"regexp"
 	"strings"
@@ -153,6 +154,12 @@ func toolFinding(ctx *check.Context, name string, lock bool) (check.Finding, boo
 		case lock && r.Status == pkgdb.Mismatch:
 			f.Title = fmt.Sprintf("%s differs from the copy package %s installed (%s)", name, rec.Pkg, rec.Path)
 			f.Reason = "The program's content no longer matches the hash the package manager recorded. " + why
+			if lst, err := ctx.Root.Lstat(rec.Path); err == nil && lst.Mode()&fs.ModeSymlink != 0 {
+				to, _ := ctx.Root.Readlink(rec.Path)
+				f.Title = fmt.Sprintf("%s was replaced by a link to another program (%s)", name, rec.Path)
+				f.Reason = "Package " + rec.Pkg + " installed a program here; now it is a symbolic link to a different program. " + why
+				f.Evidence["link"] = to
+			}
 			f.Benign = "A half-finished package upgrade or a locally rebuilt e2fsprogs. " + reinstallHint(kind, rec.Pkg)
 			f.Fingerprint = "changed:" + r.Actual
 			f.Evidence["expected"], f.Evidence["actual"] = rec.Digest, r.Actual

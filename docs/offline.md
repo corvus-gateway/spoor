@@ -21,7 +21,7 @@ spoor never writes to the scanned disk. Mount it read-only anyway.
 
 | Works | Skipped |
 | --- | --- |
-| Accounts, cron, systemd units, init scripts, shell start files, user autostart, SSH keys and settings, sudoers, PAM, preload, the configuration part of kernel modules, package file hashes, unowned programs, SUID files, web shells, known-malware hashes, who can change what root runs (18 of 23 checks) | The live-only checks: hidden processes, deleted executables, process locations, listening ports, outbound connections (and the loaded-modules part of kernel modules) |
+| Accounts, cron, systemd units, init scripts, shell start files, user autostart, SSH keys and settings, sudoers, PAM, preload, the configuration part of kernel modules, package file hashes, unowned programs, SUID files, web shells, known-malware hashes, who can change what root runs, Redis traces in files and settings, Docker settings and container records, programs in temporary directories, locked files (22 of 27 checks) | The live-only checks: hidden processes, deleted executables, process locations, listening ports, outbound connections (and the parts of other checks that read running processes: loaded kernel modules, running Redis servers, locked programs that are running) |
 
 Skipped checks are listed with `-v` and appear as `"status": "skipped"` in `--json`.
 
@@ -35,6 +35,13 @@ Things to know:
   `--no-baseline` to be sure nothing is hidden.
 - Offline results are not saved for `spoor accept`.
 - Run the same or a newer spoor version than on the server.
+- Scan the disk itself (or a snapshot or image of it), not a copy of its files made with
+  `cp`, `rsync` or `tar`. A copy loses the lock flags the
+  [file-attrs](../checks/file-attrs/README.md) check reads and gives every file a new change
+  time, so [temp-files](../checks/temp-files/README.md) takes plainly named programs for
+  new ones.
+- `/tmp` and `/dev/shm` are usually memory file systems: on a detached disk they are empty,
+  and what was dropped there is gone. `/var/tmp` and a `/tmp` kept on the disk are read.
 
 ## A disk or snapshot step by step
 
@@ -100,7 +107,7 @@ docker run --rm --pid=host -v /:/host:ro ghcr.io/corvus-gateway/spoor
 
 The image's default command is `scan --root /host --proc /proc`. `-v /:/host:ro` mounts the
 host's file system read-only, and `--pid=host` makes `/proc` in the container show the host's
-processes, so all 23 checks run. Without `--pid=host`, skip the process checks:
+processes, so all 27 checks run. Without `--pid=host`, skip the process checks:
 
 ```sh
 docker run --rm -v /:/host:ro ghcr.io/corvus-gateway/spoor scan --root /host --proc -
@@ -119,7 +126,9 @@ directory as `/host`.
 
 In 0.x, spoor looks at containers only from the host. Their processes and network connections
 are seen like any other process; the files of container images (under `/var/lib/docker`,
-`/var/lib/containers`, ...) are not checked.
+`/var/lib/containers`, ...) are not checked. The
+[docker-abuse](../checks/docker-abuse/README.md) check reads Docker's own records of how each
+container was started (what it mounts, its rights, its command), not what is inside it.
 
 A process counts as "in a container" only when it has its own mount namespace *and* its root
 directory (`/proc/PID/root`, compared by device and inode) is neither PID 1's root nor the

@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/corvus-gateway/spoor/internal/check"
 	"github.com/corvus-gateway/spoor/internal/i18n"
@@ -275,6 +276,7 @@ func Text(w io.Writer, r *scan.Result, o TextOptions) error {
 		p.dbl, p.sg, p.dash, p.dot = "═", "─", " — ", " · "
 	}
 	L := p.L
+	r = plainResult(r)
 
 	// header
 	where := r.Host
@@ -539,4 +541,71 @@ func pad(s string, n int) string {
 		return s + strings.Repeat(" ", n-w)
 	}
 	return s
+}
+
+// plain makes text that comes from the scanned system safe to print on a
+// terminal. File names, command lines and unit descriptions are chosen by
+// whoever wrote them, and an escape sequence in one of them could clear the
+// screen, move the cursor over the report or change the window title when the
+// report is read. Control characters (C0 except newline, DEL, C1) and the
+// Unicode controls that reorder text become "?"; a tab becomes a space.
+// JSON and SARIF output escape such characters themselves.
+func plain(s string) string {
+	clean := true
+	for _, c := range s {
+		if c == utf8.RuneError || (c < 0x20 && c != '\n') || (c >= 0x7f && c <= 0x9f) || bidi(c) {
+			clean = false
+			break
+		}
+	}
+	if clean {
+		return s
+	}
+	var b strings.Builder
+	for _, c := range s {
+		switch {
+		case c == '\t':
+			b.WriteByte(' ')
+		case c == utf8.RuneError, c < 0x20 && c != '\n', c >= 0x7f && c <= 0x9f, bidi(c):
+			b.WriteByte('?')
+		default:
+			b.WriteRune(c)
+		}
+	}
+	return b.String()
+}
+
+func bidi(c rune) bool {
+	return (c >= 0x202a && c <= 0x202e) || (c >= 0x2066 && c <= 0x2069) || c == 0x200e || c == 0x200f
+}
+
+// plainResult returns a copy of r whose printed texts went through plain.
+// r itself is not changed: the same result is saved and sent as JSON.
+func plainResult(r *scan.Result) *scan.Result {
+	c := *r
+	c.Host, c.OS, c.Root, c.Packages, c.Version = plain(r.Host), plain(r.OS), plain(r.Root), plain(r.Packages), plain(r.Version)
+	c.Findings = make([]check.Finding, len(r.Findings))
+	for i, f := range r.Findings {
+		f.ID, f.Title, f.Reason, f.Verify, f.Benign = plain(f.ID), plain(f.Title), plain(f.Reason), plain(f.Verify), plain(f.Benign)
+		f.Attack = plainAll(f.Attack)
+		c.Findings[i] = f
+	}
+	c.Checks = make([]scan.CheckRun, len(r.Checks))
+	for i, cr := range r.Checks {
+		cr.Error, cr.Notes = plain(cr.Error), plainAll(cr.Notes)
+		c.Checks[i] = cr
+	}
+	c.Warnings = plainAll(r.Warnings)
+	return &c
+}
+
+func plainAll(v []string) []string {
+	if v == nil {
+		return nil
+	}
+	out := make([]string, len(v))
+	for i, s := range v {
+		out[i] = plain(s)
+	}
+	return out
 }

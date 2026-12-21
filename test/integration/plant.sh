@@ -11,7 +11,8 @@
 # of sleep and socat listeners on ports 4444 and 4445.
 #
 # Prints "MARK <name> <value>" lines for traces whose path depends on the
-# distribution; run.sh uses them as markers.
+# distribution; run.sh uses them as markers. "SKIP <name> <reason>" says a trace
+# could not be planted for a reason outside spoor; run.sh then does not expect it.
 set -u
 
 if [ ! -f /.dockerenv ] && [ ! -f /run/.containerenv ] && [ "${SPOOR_PLANT_ANYWAY:-}" != yes ]; then
@@ -302,6 +303,37 @@ cat >/var/tmp/.cache/config.json <<EOF || oops "miner settings"
 EOF
 step "regular file among the device nodes in /dev"
 printf 'spoor-integration-test\n' >/dev/.udevdb-x || oops "/dev/.udevdb-x"
+# --- locked files and a hidden chattr (Kinsing, TeamTNT, 8220, Outlaw) ----------------
+# Droppers run "chattr +i" on their cron files, keys and programs so that cleanup
+# fails, and keep a copy of chattr under another name. The flag is set ONLY on files
+# in a tmpfs: a locked file in the container's own layer cannot be deleted by docker
+# when it removes the container. run.sh mounts a tmpfs on /root/.ssh and on
+# /etc/cron.d for this and gives the container CAP_LINUX_IMMUTABLE. Last, so nothing
+# above trips over the lock.
+lock() { # lock <name> <file>
+	if [ "$(stat -f -c %T "$2" 2>/dev/null)" != tmpfs ]; then
+		echo "SKIP $1 $2 is not on a tmpfs"
+	elif ! command -v chattr >/dev/null 2>&1; then
+		echo "SKIP $1 no chattr in this image"
+	elif chattr +i "$2" 2>/dev/null; then
+		echo "MARK $1 $2"
+	else
+		echo "SKIP $1 chattr +i refused (no CAP_LINUX_IMMUTABLE, or a tmpfs without inode flags: Linux before 6.0)"
+	fi
+}
+step "cron.d job locked with chattr +i"
+lock lockedcron /etc/cron.d/sysupdate
+step "authorized_keys locked with chattr +i"
+lock lockedkeys /root/.ssh/authorized_keys
+step "program in /dev/shm locked with chattr +i"
+cp "$IDLE" /dev/shm/.sshd-lock && chmod 755 /dev/shm/.sshd-lock
+lock lockedprog /dev/shm/.sshd-lock
+step "renamed copy of chattr"
+if command -v chattr >/dev/null 2>&1; then
+	cp "$(command -v chattr)" /usr/bin/ttrhc && echo "MARK chattrcopy /usr/bin/ttrhc"
+else
+	echo "SKIP chattrcopy no chattr in this image"
+fi
 
 sleep 1
 exit $fail

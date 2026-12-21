@@ -107,11 +107,14 @@ fi
 # --- container helpers -----------------------------------------------------------
 # /dev/shm is mounted with exec like on a normal systemd host (docker's default is
 # noexec, which would stop the /dev/shm process trace from starting).
-start() { # start <name> <image>: a detached container that idles
+start() { # start <name> <image> [docker run options]: a detached container that idles
+	name=$1
+	image=$2
+	shift 2
 	# shellcheck disable=SC2086
-	docker run -d --rm --name "$1" $LABELS --hostname spoor-it \
-		--tmpfs /dev/shm:rw,nosuid,nodev,exec,size=64m \
-		-v "$BIN:/opt/spoortest/spoor:ro" "$2" sleep infinity >/dev/null || die "cannot start $2"
+	docker run -d --rm --name "$name" $LABELS --hostname spoor-it \
+		--tmpfs /dev/shm:rw,nosuid,nodev,exec,size=64m "$@" \
+		-v "$BIN:/opt/spoortest/spoor:ro" "$image" sleep infinity >/dev/null || die "cannot start $image"
 }
 
 scan() { # scan <container> <out.json>
@@ -174,11 +177,12 @@ RUN dnf install -y -q openssh-server cronie sudo nginx php-fpm mariadb-server dn
  && { mariadb-install-db --user=mysql >/dev/null 2>&1 || mysql_install_db --user=mysql >/dev/null 2>&1 || true; }
 EOF
 	fi
-	# the detection image adds socat for the bind shell stand-in
+	# the detection image adds socat for the bind shell stand-in and e2fsprogs
+	# (chattr) for the locked-file traces
 	if [ "$FAMILY" = deb ]; then
-		inst='apt-get install -y -qq socat >/dev/null && apt-get clean'
+		inst='apt-get install -y -qq socat e2fsprogs >/dev/null && apt-get clean'
 	else
-		inst='dnf install -y -q socat && dnf clean all -q'
+		inst='dnf install -y -q socat e2fsprogs && dnf clean all -q'
 	fi
 	printf 'FROM %s\nRUN %s\n' "$tag" "$inst" >"$WORK/Dockerfile.detect"
 	nc=""
@@ -229,7 +233,10 @@ esac
 # --- 3. detection ----------------------------------------------------------------
 # check|minimum severity|marker (in the finding's key, path or title)|trace
 # Markers of the form @name are filled in from "MARK name value" lines printed by
-# plant.sh (paths that differ between distributions).
+# plant.sh (paths that differ between distributions). A trace plant.sh could not
+# plant here for a reason outside spoor prints "SKIP name reason" instead and is
+# shown as skipped, not as missed (chattr +i on a kernel whose tmpfs has no inode
+# flags).
 # shellcheck disable=SC2016 # literal $_POST in a description
 EXPECT='accounts|suspicious|sysbak|UID-0 backdoor account
 accounts|suspicious|guestx|login account with empty password
@@ -265,7 +272,11 @@ listening-ports|suspicious|/etc/kinsing|renamed listener in /etc on port 4445
 temp-files|suspicious|/dev/shm/.x/kswapd0|stopped program in a hidden /dev/shm directory
 temp-files|suspicious|/dev/shm/.x/go|dropper stage without a #! line in /dev/shm
 temp-files|suspicious|/var/tmp/.cache/config.json|XMRig-style settings file in /var/tmp
-temp-files|review|/dev/.udevdb-x|regular file among the device nodes'
+temp-files|review|/dev/.udevdb-x|regular file among the device nodes
+file-attrs|suspicious|@lockedcron|cron.d job locked with chattr +i
+file-attrs|suspicious|@lockedkeys|authorized_keys locked with chattr +i
+file-attrs|suspicious|@lockedprog|program in /dev/shm locked with chattr +i
+file-attrs|suspicious|@chattrcopy|renamed copy of chattr'
 
 sevnum() {
 	case "$1" in info) echo 0 ;; review) echo 1 ;; suspicious) echo 2 ;; malicious) echo 3 ;; *) echo -1 ;; esac
@@ -275,13 +286,23 @@ case " $PARTS " in *" detect "*)
 	say ""
 	say "-- 3. detection on $IMAGE"
 	c=spoor-test-it-$SLUG-detect-$RUNID
-	start "$c" "$DETECT_IMAGE"
+	# chattr needs CAP_LINUX_IMMUTABLE, which docker drops by default. plant.sh sets
+	# the immutable flag only on files in a tmpfs (/root/.ssh and /etc/cron.d here,
+	# and /dev/shm): a locked file in the container's own layer would make docker
+	# fail to remove the container.
+	start "$c" "$DETECT_IMAGE" --cap-add LINUX_IMMUTABLE --tmpfs /root/.ssh:rw,nosuid,nodev,mode=700 \
+		--tmpfs /etc/cron.d:rw,nosuid,nodev,mode=755
+	# The tmpfs hides the image's own /etc/cron.d: put the packaged cron files back,
+	# unchanged, from a second container of the same image.
+	# shellcheck disable=SC2086
+	docker run --rm --name "spoor-test-it-$SLUG-crond-$RUNID" $LABELS "$DETECT_IMAGE" tar -C /etc/cron.d -cf - . 2>/dev/null |
+		docker exec -i "$c" tar -C /etc/cron.d -xpf - 2>/dev/null || say "  (packaged /etc/cron.d files not restored)"
 	start_services "$c"
 	docker exec -i "$c" sh -s <"$HERE/plant.sh" >"$WORK/plant.log" 2>&1 || {
 		cat "$WORK/plant.log"
 		die "plant.sh failed"
 	}
-	grep -v '^MARK ' "$WORK/plant.log" | sed 's/^/  plant: /' || true
+	grep -v -e '^MARK ' -e '^SKIP ' "$WORK/plant.log" | sed 's/^/  plant: /' || true
 	sleep 1
 	scan "$c" "$WORK/detect.json"
 	missed=0
@@ -289,8 +310,16 @@ case " $PARTS " in *" detect "*)
 	printf '%s\n' "$EXPECT" | while IFS='|' read -r chk sev marker what; do
 		case "$marker" in
 		@*)
-			marker=$(sed -n "s/^MARK ${marker#@} //p" "$WORK/plant.log" | head -n 1)
-			[ -n "$marker" ] || marker="(not planted)"
+			name=${marker#@}
+			marker=$(sed -n "s/^MARK $name //p" "$WORK/plant.log" | head -n 1)
+			if [ -z "$marker" ]; then
+				why=$(sed -n "s/^SKIP $name //p" "$WORK/plant.log" | head -n 1)
+				if [ -n "$why" ]; then
+					printf '  %-15s %-11s %-11s %-6s %s (%s)\n' "$chk" "$sev" "-" "skip" "$what" "$why"
+					continue
+				fi
+				marker="(not planted)"
+			fi
 			;;
 		esac
 		got=$(jq -r --arg c "$chk" --arg m "$marker" '

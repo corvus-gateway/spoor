@@ -236,6 +236,6 @@ local user forged SSH lines with `logger`. They were recorded on aarch64
 (400-byte records); the tests derive the x86_64 form from them.
 
 The journal fixtures hold the command lines of the programs that logged
-(journald records them), and with them the two throwaway passwords used in
-those containers (`Sup3rSecret`, `Wonderland9`). The containers are gone;
-the strings are test data, not credentials of anything.
+(journald records them), and with them the throwaway root password used in
+those containers (`Sup3rSecret`, in the command line of the `su` test). The
+containers are gone; the string is test data, not a credential of anything.

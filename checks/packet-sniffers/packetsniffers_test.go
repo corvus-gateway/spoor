@@ -218,6 +218,10 @@ func TestHolderGrades(t *testing.T) {
 		}, proc: checktest.FakeProcess{Cmdline: []string{"meshd", "--tun"}, Exe: "/opt/vpn/bin/vpnd-1.4"}, want: check.Review, tag: "not installed by any package"},
 		{name: "unowned-claims-daemon", setup: func(fs *checktest.FS) { fs.File("/opt/tool/agent", "\x7fELF", 0o755) },
 			proc: checktest.FakeProcess{Cmdline: []string{"dbus-daemon --system"}, Exe: "/opt/tool/agent"}, want: check.Suspicious, tag: "calls itself"},
+		{name: "unowned-short-name-claims-daemon", setup: func(fs *checktest.FS) { fs.File("/usr/local/bin/s", "\x7fELF", 0o755) },
+			proc: checktest.FakeProcess{Cmdline: []string{"sshd: root@notty"}, Exe: "/usr/local/bin/s"}, want: check.Suspicious, tag: "calls itself"},
+		{name: "unowned-short-name-honest", setup: func(fs *checktest.FS) { fs.File("/usr/local/bin/nd", "\x7fELF", 0o755) },
+			proc: checktest.FakeProcess{Cmdline: []string{"nd", "-i", "eth0"}, Exe: "/usr/local/bin/nd"}, want: check.Review, tag: "not installed by any package"},
 		{name: "unowned-claims-path", setup: func(fs *checktest.FS) {
 			fs.File("/usr/local/bin/netd", "\x7fELF", 0o755)
 			fs.File("/usr/sbin/atd", "\x7fELF atd", 0o755).Owned("/usr/sbin/atd", "at", "")
@@ -230,6 +234,15 @@ func TestHolderGrades(t *testing.T) {
 		{name: "packaged-capture", proc: checktest.FakeProcess{Cmdline: []string{"tcpdump", "-w", "/tmp/.c", "port", "21"}, Exe: "/usr/bin/tcpdump"}, want: check.Review, tag: "capture is running"},
 		{name: "script-unowned", setup: func(fs *checktest.FS) { fs.File("/opt/mon.py", "import socket\n", 0o644) },
 			proc: checktest.FakeProcess{Cmdline: []string{"python3", "/opt/mon.py"}, Exe: "/usr/bin/python3.11"}, want: check.Review, tag: "script"},
+		{name: "script-stdin-then-packaged-file", setup: func(fs *checktest.FS) {
+			fs.File("/usr/bin/lsb_release", "#!/usr/bin/python3\n", 0o755).Owned("/usr/bin/lsb_release", "lsb-release", "")
+		}, proc: checktest.FakeProcess{Cmdline: []string{"python3", "-", "/usr/bin/lsb_release"}, Exe: "/usr/bin/python3.11"}, want: check.Review, tag: "script"},
+		{name: "script-inline-then-packaged-file", setup: func(fs *checktest.FS) {
+			fs.File("/usr/bin/lsb_release", "#!/usr/bin/python3\n", 0o755).Owned("/usr/bin/lsb_release", "lsb-release", "")
+		}, proc: checktest.FakeProcess{Cmdline: []string{"python3", "-Bcimport socket", "/usr/bin/lsb_release"}, Exe: "/usr/bin/python3.11"}, want: check.Review, tag: "script"},
+		{name: "packaged-socat-on-interface", setup: func(fs *checktest.FS) {
+			fs.File("/usr/bin/socat", "\x7fELF socat", 0o755).Owned("/usr/bin/socat", "socat", "")
+		}, proc: checktest.FakeProcess{Cmdline: []string{"socat", "-u", "INTERFACE:eth0", "EXEC:/bin/sh"}, Exe: "/usr/bin/socat"}, want: check.Review, tag: "capture is running"},
 		{name: "script-stdin", proc: checktest.FakeProcess{Cmdline: []string{"/sbin/udevd -d"}, Exe: "/usr/bin/python3.11"}, want: check.Review, tag: "script"},
 	}
 	for _, c := range cases {
@@ -264,6 +277,15 @@ func TestHolderGrades(t *testing.T) {
 // A capture tool that has opened its socket but not bound it to a
 // protocol receives nothing yet; and the tool's name counts only for the
 // packaged file.
+func TestPackagedScriptWithInterpreterOptionsIsQuiet(t *testing.T) {
+	fs := server(t)
+	fs.File("/usr/sbin/netmond", "#!/usr/bin/python3 -Es\n", 0o755).Owned("/usr/sbin/netmond", "netmond", "")
+	fs.Process(checktest.FakeProcess{PID: 900, PPID: 1, Cmdline: []string{"/usr/bin/python3", "-Es", "/usr/sbin/netmond", "--foreground"}, Exe: "/usr/bin/python3.11", Sockets: []uint64{6001}})
+	fs.ProcFile("net/packet", packetFile(pk{3, "88cc", 998, 5001}, pk{3, "0003", 0, 5003}, pk{2, "0806", 0, 6001}))
+	got, _ := scan(t, fs)
+	checktest.None(t, got, check.Review)
+}
+
 func TestCaptureToolOnlyWhenPackaged(t *testing.T) {
 	fs := server(t)
 	fs.Process(checktest.FakeProcess{PID: 900, PPID: 1, Cmdline: []string{"tcpdump"}, Exe: "/usr/bin/tcpdump", Sockets: []uint64{6001}})
@@ -560,5 +582,145 @@ func TestMeta(t *testing.T) {
 	m := Check{}.Meta()
 	if m.ID != "packet-sniffers" || m.Tier != check.TierQuick || !m.NeedsProc {
 		t.Errorf("meta = %+v", m)
+	}
+}
+
+// A backdoor opens the socket, forks, and the parent turns itself into a
+// packaged program (exec of /bin/sleep with the descriptor left open). The
+// child must not be dismissed as "only inherited the descriptor".
+func TestInheritedSocketDoesNotHideChild(t *testing.T) {
+	fs := server(t)
+	fs.File("/usr/bin/sleep", "\x7fELF sleep", 0o755).Owned("/usr/bin/sleep", "coreutils", "")
+	fs.Process(checktest.FakeProcess{PID: 950, PPID: 1, Comm: "sleep", Cmdline: []string{"sleep", "3600"}, Exe: "/usr/bin/sleep", Sockets: []uint64{6001}})
+	fs.Process(checktest.FakeProcess{PID: 951, PPID: 950, Comm: "kdmtmpflush", Cmdline: []string{"/sbin/udevd -d"}, Exe: "/dev/shm/kdmtmpflush (deleted)", Sockets: []uint64{6001}})
+	fs.Process(checktest.FakeProcess{PID: 952, PPID: 950, Comm: "netmon", Cmdline: []string{"/usr/local/bin/netmon"}, Exe: "/usr/local/bin/netmon", Sockets: []uint64{6001}})
+	fs.File("/usr/local/bin/netmon", "\x7fELF", 0o755)
+	fs.ProcFile("net/packet", packetFile(pk{3, "88cc", 998, 5001}, pk{3, "0003", 0, 5003}, pk{3, "0003", 0, 6001}))
+	got, _ := scan(t, fs)
+	checktest.Want(t, got, check.Suspicious, "sock:/dev/shm/kdmtmpflush")
+	checktest.Want(t, got, check.Review, "sock:/usr/local/bin/netmon")
+	// The packaged hook script of the DHCP client is still not listed.
+	for _, f := range got {
+		if f.Key == "sock:/usr/bin/dash" {
+			t.Errorf("dhclient's hook script was listed: %+v", f)
+		}
+	}
+}
+
+// thread adds a thread with its own view of descriptors, program and
+// command line to a fake process.
+func thread(t *testing.T, fs *checktest.FS, pid, tid int, exe string, cmdline []string, socks ...uint64) {
+	t.Helper()
+	dir := filepath.Join(fs.ProcDir, strconv.Itoa(pid), "task", strconv.Itoa(tid))
+	if err := os.MkdirAll(filepath.Join(dir, "fd"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for i, ino := range socks {
+		if err := os.Symlink(fmt.Sprintf("socket:[%d]", ino), filepath.Join(dir, "fd", strconv.Itoa(3+i))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if exe != "" {
+		if err := os.Symlink(exe, filepath.Join(dir, "exe")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(cmdline) > 0 {
+		if err := os.WriteFile(filepath.Join(dir, "cmdline"), []byte(strings.Join(cmdline, "\x00")+"\x00"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// The main thread of a process may exit while another thread lives on:
+// ps shows "[name] <defunct>", /proc/PID/fd is empty and /proc/PID/exe
+// cannot be read, but the thread still holds the socket.
+func TestMainThreadExited(t *testing.T) {
+	fs := server(t)
+	fs.Process(checktest.FakeProcess{PID: 960, PPID: 1, Comm: "kdmtmpflush"})
+	stat := filepath.Join(fs.ProcDir, "960", "stat")
+	b, err := os.ReadFile(stat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stat, []byte(strings.Replace(string(b), ") S ", ") Z ", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	thread(t, fs, 960, 960, "", nil)
+	thread(t, fs, 960, 962, "/dev/shm/kdmtmpflush (deleted)", []string{"/sbin/udevd -d"}, 6001)
+	bpfFD(t, fs, 960, 9, "bpf-prog", progInfo(6, 77)) // xdp, in the thread's table only
+	for _, d := range []string{"fd", "fdinfo"} {
+		if err := os.Rename(filepath.Join(fs.ProcDir, "960", d, "9"), filepath.Join(fs.ProcDir, "960", "task", "962", d+"9")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tdir := filepath.Join(fs.ProcDir, "960", "task", "962")
+	if err := os.MkdirAll(filepath.Join(tdir, "fdinfo"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(tdir, "fd9"), filepath.Join(tdir, "fd", "9")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(tdir, "fdinfo9"), filepath.Join(tdir, "fdinfo", "9")); err != nil {
+		t.Fatal(err)
+	}
+	fs.ProcFile("net/packet", packetFile(pk{3, "88cc", 998, 5001}, pk{3, "0003", 0, 5003}, pk{3, "0003", 0, 6001}))
+	// Inside a container too, where a socket without a holder is only noted.
+	if err := os.Remove(filepath.Join(fs.ProcDir, "self", "ns", "pid")); err != nil {
+		t.Fatal(err)
+	}
+	got, ctx := scan(t, fs)
+	f := checktest.Want(t, got, check.Suspicious, "sock:/dev/shm/kdmtmpflush")
+	if f.PID != 960 || !strings.Contains(f.Verify, "/proc/960/task/962/exe") || !strings.Contains(f.Evidence["thread"], "962") {
+		t.Errorf("finding = %+v", f)
+	}
+	b2 := checktest.Want(t, got, check.Suspicious, "bpf:/dev/shm/kdmtmpflush")
+	if !strings.Contains(b2.Evidence["bpf"], "xdp") {
+		t.Errorf("bpf evidence = %v", b2.Evidence)
+	}
+	if n := strings.Join(ctx.Notes(), "\n"); strings.Contains(n, "outside this container") {
+		t.Errorf("notes = %q", n)
+	}
+}
+
+// A thread created without CLONE_FILES has its own table of open files;
+// /proc/PID/fd shows only the main thread's.
+func TestThreadWithOwnFileTable(t *testing.T) {
+	fs := server(t)
+	fs.File("/usr/local/bin/netmon", "\x7fELF", 0o755)
+	fs.Process(checktest.FakeProcess{PID: 970, PPID: 1, Comm: "netmon", Cmdline: []string{"/usr/local/bin/netmon"}, Exe: "/usr/local/bin/netmon"})
+	thread(t, fs, 970, 970, "/usr/local/bin/netmon", nil)
+	thread(t, fs, 970, 971, "/usr/local/bin/netmon", nil, 6001)
+	fs.ProcFile("net/packet", packetFile(pk{3, "88cc", 998, 5001}, pk{3, "0003", 0, 5003}, pk{3, "0003", 0, 6001}))
+	got, _ := scan(t, fs)
+	f := checktest.Want(t, got, check.Review, "sock:/usr/local/bin/netmon")
+	if !strings.Contains(f.Evidence["thread"], "971") {
+		t.Errorf("evidence = %v", f.Evidence)
+	}
+	for _, f := range got {
+		if strings.HasPrefix(f.Key, "sock:(no process)") {
+			t.Errorf("socket reported without a holder: %+v", f)
+		}
+	}
+}
+
+// Many honest processes of a program must not keep a later one, which
+// shows another program's name, from being judged.
+func TestEveryProcessOfAProgramIsJudged(t *testing.T) {
+	fs := server(t)
+	fs.File("/usr/local/bin/netmon", "\x7fELF", 0o755)
+	rows := []pk{{3, "88cc", 998, 5001}, {3, "0003", 0, 5003}}
+	for i := 0; i < 12; i++ {
+		ino := uint64(7000 + i)
+		fs.Process(checktest.FakeProcess{PID: 2000 + i, PPID: 1, Comm: "netmon", Cmdline: []string{"netmon", "-i", "eth0"}, Exe: "/usr/local/bin/netmon", Sockets: []uint64{ino}})
+		rows = append(rows, pk{2, "0800", 0, ino})
+	}
+	fs.Process(checktest.FakeProcess{PID: 2100, PPID: 1, Comm: "udevd", Cmdline: []string{"/sbin/udevd -d"}, Exe: "/usr/local/bin/netmon", Sockets: []uint64{7100}})
+	rows = append(rows, pk{3, "0003", 0, 7100})
+	fs.ProcFile("net/packet", packetFile(rows...))
+	got, _ := scan(t, fs)
+	f := checktest.Want(t, got, check.Suspicious, "sock:/usr/local/bin/netmon")
+	if f.PID != 2100 {
+		t.Errorf("PID = %d, want the disguised process 2100", f.PID)
 	}
 }

@@ -46,7 +46,18 @@ var (
 	// genuine, because intruders use the installed tcpdump to collect
 	// passwords. A renamed or copied tool is not a packaged file and is
 	// reported anyway.
-	captureRe = regexp.MustCompile(`^(tcpdump|tshark|dumpcap|wireshark|ngrep|tcpflow|tcpick|dsniff|ettercap|bettercap|netsniff-ng|httpry|justniffer|sngrep)$`)
+	//
+	// socat (INTERFACE:) and hping3 (--listen) are in the list because
+	// they hand what they read from a packet socket to a command: "hping3
+	// --listen <signature> | sh" is a passive backdoor made of packaged
+	// programs only.
+	captureRe = regexp.MustCompile(`^(tcpdump|tshark|dumpcap|wireshark|ngrep|tcpflow|tcpick|dsniff|ettercap|bettercap|netsniff-ng|httpry|justniffer|sngrep|socat1?|hping3?)$`)
+	// inlineCode gives, per interpreter, the one-letter options that
+	// take the program text or a module name from the command line
+	// (python -c, -m; perl -e, -E; node -e, -p; php -r).
+	inlineCode = []struct{ prefix, letters string }{
+		{"python", "cm"}, {"perl", "eE"}, {"ruby", "e"}, {"node", "ep"}, {"php", "r"}, {"lua", "e"},
+	}
 )
 
 // oddDirs hold configuration, devices or the boot loader, never programs.
@@ -55,8 +66,17 @@ var oddDirs = []string{"/etc/", "/dev/", "/boot/", "/proc/", "/sys/"}
 // searchPath is where a bare command name is looked up.
 var searchPath = []string{"/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin", "/usr/libexec", "/usr/lib/systemd"}
 
-// judge grades the program of process p.
+// judge grades the program of process p, once per process.
 func (r *run) judge(p *sysview.Process) verdict {
+	if v, ok := r.verdicts[p.PID]; ok {
+		return v
+	}
+	v := r.judgeProcess(p)
+	r.verdicts[p.PID] = v
+	return v
+}
+
+func (r *run) judgeProcess(p *sysview.Process) verdict {
 	exe := p.Exe
 	v := verdict{foreign: r.cont.Foreign(p.PID)}
 	if exe == "" {
@@ -216,10 +236,27 @@ func (r *run) current(p *sysview.Process, foreign bool) (exists bool, owner stri
 }
 
 // ownedScript reports whether an interpreter runs a script file that a
-// package installed (a packaged daemon written in Python).
+// package installed (a packaged daemon written in Python). It does not
+// when the program text comes from the command line or from standard
+// input ("python3 -c ...", "perl -e... /usr/bin/x", "python3 - /usr/bin/x"):
+// the file named after that is only an argument.
 func (r *run) ownedScript(p *sysview.Process) bool {
+	letters := ""
+	for _, ic := range inlineCode {
+		if strings.HasPrefix(path.Base(p.Exe), ic.prefix) {
+			letters = ic.letters
+		}
+	}
 	for _, a := range p.Cmdline[min(1, len(p.Cmdline)):] {
-		if strings.HasPrefix(a, "-") {
+		switch {
+		case a == "-" || a == "--eval" || a == "--print" || strings.HasPrefix(a, "--eval=") || strings.HasPrefix(a, "--print="):
+			return false
+		case strings.HasPrefix(a, "--"):
+			continue
+		case strings.HasPrefix(a, "-"):
+			if strings.ContainsAny(a[1:], letters) {
+				return false
+			}
 			continue
 		}
 		return strings.HasPrefix(a, "/") && r.ctx.Pkg.Owned(a) && !r.cont.Shadowed(p.PID, a)
@@ -252,7 +289,9 @@ func (r *run) masquerades(p *sysview.Process, foreign bool) (string, bool) {
 	if shown == "" || shown == "." || shown == "/" {
 		return "", false
 	}
-	if strings.HasPrefix(shown, real) || strings.HasPrefix(real, shown) {
+	// A file name of one or two letters is the start of many daemon names
+	// ("s" and "sshd:"), so it only agrees with itself.
+	if shown == real || (len(real) >= 3 && strings.HasPrefix(shown, real)) || (len(shown) >= 3 && strings.HasPrefix(real, shown)) {
 		return "", false
 	}
 	root := r.ctx.Root

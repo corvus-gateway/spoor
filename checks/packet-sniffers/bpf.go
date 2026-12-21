@@ -124,6 +124,8 @@ func (s *bpfSummary) describe() string {
 const (
 	// maxPins caps how many entries under /sys/fs/bpf are walked.
 	maxPins = 4000
+	// maxPinFindings caps how many entries of /sys/fs/bpf are listed.
+	maxPinFindings = 200
 	// maxPinDepth caps how deep the walk goes.
 	maxPinDepth = 8
 )
@@ -149,8 +151,8 @@ func (r *run) pinned() []check.Finding {
 	var out []check.Finding
 	budget := maxPins
 	for _, e := range ents {
-		if budget <= 0 {
-			r.ctx.Note("packet-sniffers: more than %d entries under /sys/fs/bpf; the rest were not listed", maxPins)
+		if budget <= 0 || len(out) >= maxPinFindings {
+			r.ctx.Note("packet-sniffers: /sys/fs/bpf has very many entries (%d at the top); only the first %d were listed", len(ents), len(out))
 			break
 		}
 		guest := "/sys/fs/bpf/" + e.Name()

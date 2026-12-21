@@ -18,7 +18,9 @@
 package packetsniffers
 
 import (
+	"bytes"
 	"fmt"
+	"os"
 	"slices"
 	"sort"
 	"strconv"
@@ -48,9 +50,10 @@ func (Check) Meta() check.Meta {
 }
 
 const (
-	// maxPIDs caps how many PIDs are listed in the evidence and how many
-	// processes of one program are judged.
+	// maxPIDs caps how many PIDs are listed in the evidence.
 	maxPIDs = 10
+	// maxJudged caps how many processes of one program are judged.
+	maxJudged = 1024
 	// magicTail explains the threat in a Suspicious finding.
 	magicTail = "A backdoor can wait on such a socket for a special \"magic\" packet and open no port at all, so it never shows in a list of listening ports."
 )
@@ -61,6 +64,8 @@ type run struct {
 	cont     *sysview.Containers
 	procs    map[int]*sysview.Process
 	verified map[string]pkgdb.Result
+	view     *fdView
+	verdicts map[int]verdict
 }
 
 // group is every process of one program, with what they hold.
@@ -76,15 +81,20 @@ func (Check) Run(ctx *check.Context) ([]check.Finding, error) {
 	if ctx.Proc == nil {
 		return nil, nil
 	}
-	r := &run{ctx: ctx, cont: ctx.Proc.Containers(ctx.Root), procs: map[int]*sysview.Process{}, verified: map[string]pkgdb.Result{}}
+	r := &run{ctx: ctx, cont: ctx.Proc.Containers(ctx.Root), procs: map[int]*sysview.Process{}, verified: map[string]pkgdb.Result{}, verdicts: map[int]verdict{}}
 	socks, ok := readSockets(ctx)
-	view := scanFDs(ctx, wantedInodes(socks))
+	view := scanFDs(ctx, wantedInodes(socks), false)
 	if view.unreadable == 0 && len(orphans(socks, view)) > 0 {
 		// A process may have been starting or exiting between the two
-		// reads; look again before calling a socket ownerless.
+		// reads; look again before calling a socket ownerless, this
+		// time also in the tables of threads that have their own.
 		socks, ok = readSockets(ctx)
-		view = scanFDs(ctx, wantedInodes(socks))
+		view = scanFDs(ctx, wantedInodes(socks), true)
+		if view.truncated {
+			ctx.Note("packet-sniffers: this machine has very many threads; the open files of some threads were not searched for the sockets that have no visible holder")
+		}
 	}
+	r.view = view
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -137,6 +147,10 @@ func orphans(socks []sock, view *fdView) []sock {
 }
 
 // process reads and caches a process; nil when it is gone.
+//
+// A process whose main thread has exited while another thread holds the
+// socket shows as a zombie without a program or a command line; those are
+// read from the thread instead.
 func (r *run) process(pid int) *sysview.Process {
 	if pid <= 0 {
 		return nil
@@ -145,11 +159,48 @@ func (r *run) process(pid int) *sysview.Process {
 		return p
 	}
 	p, err := r.ctx.Proc.Process(pid)
-	if err != nil || p.State == "Z" {
+	switch tid := r.thread(pid); {
+	case err != nil:
+		p = nil
+	case p.Exe == "" && tid != 0:
+		dir := r.ctx.Proc.File(strconv.Itoa(pid) + "/task/" + strconv.Itoa(tid))
+		if exe, err := os.Readlink(dir + "/exe"); err == nil {
+			p.Exe = strings.TrimSuffix(exe, " (deleted)")
+			p.ExeDeleted = p.Exe != exe
+		}
+		if b, err := readLimited(dir+"/cmdline", 64<<10); err == nil {
+			if b = bytes.TrimRight(b, "\x00"); len(b) > 0 {
+				p.Cmdline = strings.Split(string(b), "\x00")
+			}
+		}
+		if cwd, err := os.Readlink(dir + "/cwd"); err == nil {
+			p.Cwd = strings.TrimSuffix(cwd, " (deleted)")
+		}
+	case p.State == "Z":
 		p = nil
 	}
 	r.procs[pid] = p
 	return p
+}
+
+// thread returns the thread of pid whose table of open files showed what
+// the main thread's did not, or 0.
+func (r *run) thread(pid int) int {
+	if r.view == nil {
+		return 0
+	}
+	if h := r.view.byPID[pid]; h != nil {
+		return h.tid
+	}
+	return 0
+}
+
+// exeLink is the /proc path of the program link of p, for a command.
+func (r *run) exeLink(p *sysview.Process) string {
+	if tid := r.thread(p.PID); tid != 0 && p.State == "Z" {
+		return fmt.Sprintf("/proc/%d/task/%d", p.PID, tid)
+	}
+	return fmt.Sprintf("/proc/%d", p.PID)
 }
 
 // progName is the program identity used in keys: the executable path, or
@@ -164,7 +215,9 @@ func progName(p *sysview.Process) string {
 // groups sorts what the processes hold by program. A process whose parent
 // holds the same socket and runs another program only inherited the
 // descriptor (a DHCP client running its hook script), so it is not counted
-// as a holder of that socket.
+// as a holder of that socket; but only when nothing is wrong with its own
+// program. A backdoor can open the socket, fork, and turn the parent into
+// an innocent packaged program that keeps the descriptor open.
 func (r *run) groups(socks []sock, view *fdView) (sockGroups, bpfGroups []*group) {
 	byInode := make(map[uint64]sock, len(socks))
 	for _, s := range socks {
@@ -195,7 +248,7 @@ func (r *run) groups(socks []sock, view *fdView) (sockGroups, bpfGroups []*group
 			continue
 		}
 		for _, ino := range h.socks {
-			if parent := r.process(p.PPID); parent != nil && parent.PID != p.PID && slices.Contains(view.owners[ino], parent.PID) && progName(parent) != progName(p) {
+			if parent := r.process(p.PPID); parent != nil && parent.PID != p.PID && slices.Contains(view.owners[ino], parent.PID) && progName(parent) != progName(p) && r.judge(p).sev == check.Info {
 				continue
 			}
 			g := get(sg, p)
@@ -221,11 +274,11 @@ func sorted(m map[string]*group) []*group {
 	return out
 }
 
-// worst judges up to maxPIDs processes of g and returns the highest
-// verdict with its process.
+// worst judges the processes of g (at most maxJudged) and returns the
+// highest verdict with its process.
 func (r *run) worst(g *group) (verdict, *sysview.Process) {
 	best, bp := r.judge(g.procs[0]), g.procs[0]
-	for _, p := range g.procs[1:min(len(g.procs), maxPIDs)] {
+	for _, p := range g.procs[1:min(len(g.procs), maxJudged)] {
 		if v := r.judge(p); v.sev > best.sev {
 			best, bp = v, p
 		}
@@ -285,6 +338,13 @@ func (r *run) evidence(g *group, p *sysview.Process, v verdict) map[string]strin
 		pids = append(pids, strconv.Itoa(q.PID))
 	}
 	ev["pids"] = strings.Join(pids, ", ")
+	if tid := r.thread(p.PID); tid != 0 {
+		if p.State == "Z" {
+			ev["thread"] = fmt.Sprintf("%d (the main thread has exited, so ps shows the process as <defunct> and /proc/%d/fd is empty)", tid, p.PID)
+		} else {
+			ev["thread"] = fmt.Sprintf("%d (this thread has its own open files, which /proc/%d/fd does not show; see /proc/%d/task/%d/fd)", tid, p.PID, p.PID, tid)
+		}
+	}
 	if c := strings.Join(p.Cmdline, " "); c != "" {
 		ev["command"] = heur.Truncate(strings.Map(printable, c), 160)
 	}
@@ -312,7 +372,7 @@ func (r *run) socketFinding(g *group) check.Finding {
 		Title:       fmt.Sprintf("Raw network socket held by %s (%s)", who, strings.Join(desc, ", ")),
 		Reason:      "Listed so that a new program reading raw network traffic is noticed. Raw and packet sockets see traffic that no listening port shows.",
 		Benign:      "DHCP clients, network managers (LLDP, IPv6 router discovery), routing and failover daemons, ping and monitoring agents hold such sockets all the time.",
-		Verify:      fmt.Sprintf("sudo ss -0 -w -n -p | grep -w 'pid=%d'; sudo ls -l /proc/%d/exe; sudo cat /proc/%d/cmdline | tr '\\0' ' '; echo", p.PID, p.PID, p.PID),
+		Verify:      fmt.Sprintf("sudo ss -0 -w -n -p | grep -w 'pid=%d'; sudo ls -l %s/exe; sudo cat %s/cmdline | tr '\\0' ' '; echo", p.PID, r.exeLink(p), r.exeLink(p)),
 		Evidence:    r.evidence(g, p, v),
 		Fingerprint: check.HashString(append([]string{v.tag}, kinds...)...),
 	}
@@ -335,7 +395,7 @@ func (r *run) socketFinding(g *group) check.Finding {
 		f.Severity = check.Review
 		f.Fingerprint = check.HashString(append([]string{"capture"}, kinds...)...)
 		f.Title = fmt.Sprintf("A network capture is running: %s (PID %d)", who, p.PID)
-		f.Reason = "The capture tool " + who + " is running and receives a copy of the network traffic of this machine. Intruders use the installed capture tool to collect passwords and session data, and an administrator diagnosing a network problem looks the same; check who started it and where it writes."
+		f.Reason = "The packet capture tool " + who + " is running and receives a copy of the network traffic of this machine. Intruders use the installed tools to collect passwords and session data, or to wait for a \"magic\" packet and run a command; an administrator diagnosing a network problem looks the same. Check who started it and where its output goes."
 		f.Benign = "You or a colleague are capturing traffic right now. The finding goes away when the capture stops."
 	}
 	return f
@@ -364,7 +424,7 @@ func (r *run) bpfFinding(g *group) check.Finding {
 		Title:       fmt.Sprintf("Kernel (eBPF) programs held by %s (%s)", who, what),
 		Reason:      "Listed so that a new program loading code into the kernel is noticed. eBPF programs run inside the kernel and can watch or change network packets and system calls.",
 		Benign:      "systemd loads eBPF programs for services with device, address or file system restrictions, and container runtimes for every container; monitoring and security agents use them to observe the system.",
-		Verify:      fmt.Sprintf("sudo grep -H -e prog_type -e prog_id -e link_type /proc/%d/fdinfo/*; sudo ls -l /proc/%d/exe; sudo bpftool prog show", p.PID, p.PID),
+		Verify:      fmt.Sprintf("sudo grep -H -e prog_type -e prog_id -e link_type %s/fdinfo/*; sudo ls -l %s/exe; sudo bpftool prog show", r.exeLink(p), r.exeLink(p)),
 		Evidence:    r.evidence(g, p, v),
 		Fingerprint: check.HashString(v.tag, counts(g.bpf.types), counts(g.bpf.links)),
 	}
@@ -421,7 +481,7 @@ func orphanFindings(lost []sock) []check.Finding {
 			Title:    fmt.Sprintf("A %s is open, but no process holds it", ss[0].describe()),
 			Reason:   "The kernel lists this socket, which reads raw network traffic, but it is not among the open files of any process spoor can see. Every such socket belongs to a process; a rootkit that hides a backdoor's process leaves exactly this.",
 			Verify:   "sudo ss " + flag + " -n -p -e",
-			Benign:   "A program that opened or closed the socket during the scan (spoor looks twice), or one that keeps the socket where /proc/PID/fd does not show it (a thread with its own file table, io_uring).",
+			Benign:   "A program that opened or closed the socket during the scan (spoor looks twice), or one that keeps the socket where /proc does not show it (files registered with io_uring, a descriptor in transit over a Unix socket). spoor also searched the open files of every thread.",
 			Evidence: map[string]string{
 				"sockets": fmt.Sprintf("%d", len(ss)),
 				"uid":     strconv.Itoa(ss[0].uid),

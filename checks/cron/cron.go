@@ -134,6 +134,14 @@ func (r *run) claim(p string) bool {
 
 // add records a finding, keeping the most severe one per key.
 func (r *run) add(f check.Finding) {
+	// A crontab can hold any byte (a Redis database dump saved as root's
+	// crontab is mostly binary, and cron still runs the lines in it): keep
+	// control characters out of what is printed and sent. The key is left
+	// as it is, so IDs stay stable.
+	f.Title, f.Reason, f.Verify, f.Benign = cleanText(f.Title), cleanText(f.Reason), cleanText(f.Verify), cleanText(f.Benign)
+	for k, v := range f.Evidence {
+		f.Evidence[k] = cleanText(v)
+	}
 	if i, ok := r.seen[f.Key]; ok {
 		if f.Severity > r.out[i].Severity {
 			r.out[i] = f
@@ -461,4 +469,21 @@ func lowerFirst(s string) string {
 		return s
 	}
 	return strings.ToLower(s[:1]) + s[1:]
+}
+
+// cleanText replaces control characters, bytes that are not text and
+// Unicode direction overrides (which could rewrite a terminal line or
+// disguise text) with "?".
+func cleanText(s string) string {
+	return strings.Map(func(c rune) rune {
+		switch {
+		case c == '\t':
+			return ' '
+		case c < 0x20, c == 0x7f, c >= 0x80 && c < 0xa0, c == 0xfffd:
+			return '?'
+		case c >= 0x202a && c <= 0x202e, c >= 0x2066 && c <= 0x2069, c == 0x200e, c == 0x200f, c == 0x061c:
+			return '?'
+		}
+		return c
+	}, s)
 }

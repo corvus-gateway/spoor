@@ -17,6 +17,7 @@ import (
 	_ "github.com/corvus-gateway/spoor/checks/pkg-tampered"
 	_ "github.com/corvus-gateway/spoor/checks/pkg-unowned"
 	_ "github.com/corvus-gateway/spoor/checks/proc-location"
+	_ "github.com/corvus-gateway/spoor/checks/redis-abuse"
 	_ "github.com/corvus-gateway/spoor/checks/shell-init"
 	_ "github.com/corvus-gateway/spoor/checks/ssh-keys"
 	_ "github.com/corvus-gateway/spoor/checks/sshd-config"

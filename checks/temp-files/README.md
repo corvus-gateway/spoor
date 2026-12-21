@@ -146,6 +146,8 @@ Results with these rules:
 | the same with the typical server packages installed and running | 0 | 0 |
 | the development container above: 8 scans while pip, go and npm were building, and with the JVM, the PyInstaller program and two `go run` programs running | 0 | 0 |
 | the same half an hour later, programs still running | 1 | 3 |
+| a second `debian:12` container with nginx, PHP-FPM, MariaDB, PostgreSQL, Redis, cron and sshd running, a JVM with JNI libraries as a service account (and one killed, its libraries left behind), a PyInstaller program, `go run`, a pip venv and an npm project in `/tmp`, a C build in `/var/tmp`, tmux, screen, ssh-agent, and eleven well-known installer scripts saved with an execute bit (get.docker.com, k3s, rustup, nvm, tailscale, netdata, ollama, Homebrew, bun, helm, nodesource): at once | 0 | 0 |
+| the same 31 minutes later (`go run` program, unpacked `node_exporter`, `t.out`, `venv/bin/ruff`, `hiredis-test`) | 0 | 5 |
 | a developer's server (Ubuntu, 73 entries in `/tmp` including Go and npm caches and Maven repositories), not root | 0 | 1 |
 
 The four findings of the fourth row are what the rules are meant to show: a `go run`
@@ -184,7 +186,9 @@ root, not writable by others, not executable), not by name.
   cannot be read; a note says how many. `in_use` then only knows your own processes.
 - `--root` on a detached disk: `/dev`, `/dev/shm` and `/run` are whatever is on the disk
   itself (normally empty; files hidden under the mount points show up here and only here).
-  `in_use` says "not checked".
+  `in_use` says "not checked". On a copy made with `cp` or `rsync` (not a disk image) every
+  file's change time is the time of the copy, so plainly named programs count as new for
+  the first 30 minutes; a note says how many.
 - A program built on purpose to look like a library (a static PIE with the PIE flag removed
   and a made-up `DT_NEEDED` or symbol) passes rule 1 when it has a plain name in a plain directory of
   `/tmp`. It is still reported when hidden, disguised or in `/dev/shm`, and when it runs.

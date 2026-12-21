@@ -263,5 +263,26 @@ step "uploads .htaccess that runs pictures as PHP"
 mkdir -p /var/www/html/wp-content/uploads
 echo 'AddType application/x-httpd-php .jpg' >/var/www/html/wp-content/uploads/.htaccess
 
+
+# --- dormant files in temporary and device directories -------------------------------
+# Nothing here runs: these are the traces of a dropper that was stopped, crashed or has
+# not been started yet.
+step "stopped program in a hidden /dev/shm directory, named like a kernel thread"
+mkdir -p /dev/shm/.x
+cp "$IDLE" /dev/shm/.x/kswapd0 || oops "kswapd0 copy"
+chmod 755 /dev/shm/.x/kswapd0
+step "XMRig-style settings file in /var/tmp/.cache"
+mkdir -p /var/tmp/.cache
+cat >/var/tmp/.cache/config.json <<EOF || oops "miner settings"
+{
+    "autosave": true,
+    "donate-level": 0,
+    "randomx": {"1gb-pages": false, "mode": "auto"},
+    "pools": [{"algo": null, "url": "$C2:3333", "user": "spoor-integration-test", "pass": "x", "keepalive": true}]
+}
+EOF
+step "regular file among the device nodes in /dev"
+printf 'spoor-integration-test\n' >/dev/.udevdb-x || oops "/dev/.udevdb-x"
+
 sleep 1
 exit $fail

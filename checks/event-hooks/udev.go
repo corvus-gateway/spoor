@@ -162,7 +162,10 @@ func cUnescape(s string) string {
 			if err != nil {
 				return false
 			}
-			if digits <= 2 {
+			if n > utf8.MaxRune {
+				return false
+			}
+			if digits <= 2 && n <= 0xff {
 				b.WriteByte(byte(n))
 			} else {
 				var buf [utf8.UTFMax]byte

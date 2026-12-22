@@ -286,7 +286,13 @@ temp-files|review|/dev/.udevdb-x|regular file among the device nodes
 file-attrs|suspicious|@lockedcron|cron.d job locked with chattr +i
 file-attrs|suspicious|@lockedkeys|authorized_keys locked with chattr +i
 file-attrs|suspicious|@lockedprog|program in /dev/shm locked with chattr +i
-file-attrs|suspicious|@chattrcopy|renamed copy of chattr'
+file-attrs|suspicious|@chattrcopy|renamed copy of chattr
+cron|suspicious|@atjob|queued at job with a reverse shell
+event-hooks|suspicious|/etc/udev/rules.d/10-backdoor.rules|udev rule handing a /tmp script to at
+event-hooks|suspicious|org.panix.persistence.service|D-Bus service starting a reverse shell script
+kernel-exec|suspicious|/etc/default/grub.d/99-panix.cfg|GRUB setting with init= naming a script
+kernel-exec|suspicious|/etc/sysctl.d/99-core.conf|sysctl file making a /tmp program the crash handler
+reverse-shell|suspicious|@revshell|bash wired to a TCP connection'
 
 sevnum() {
 	case "$1" in info) echo 0 ;; review) echo 1 ;; suspicious) echo 2 ;; malicious) echo 3 ;; *) echo -1 ;; esac

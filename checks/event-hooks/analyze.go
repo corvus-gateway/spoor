@@ -73,6 +73,11 @@ type analyzer struct {
 	// moduleRule is set while the commands of a kernel module settings
 	// file are judged: loading a second module is what those are for.
 	moduleRule bool
+	// units are the system unit files, listed once when a hook starts a
+	// unit; unitWhy caches what was found about each unit name.
+	units    []systemdunits.UnitFile
+	unitsSet bool
+	unitWhy  map[string][2]string
 }
 
 func newAnalyzer(ctx *check.Context) *analyzer {
@@ -289,6 +294,16 @@ func (a *analyzer) shell(text string, depth int) verdict {
 			if b := path.Base(inner[0]); (b == "." || b == "source") && len(inner) > 1 {
 				cands = append(cands, abs(inner[1]))
 			}
+			// "at -f FILE now" hands FILE to the job daemon, which runs it.
+			if b := path.Base(inner[0]); b == "at" || b == "batch" {
+				for i, w := range inner[1:] {
+					if w == "-f" && i+2 < len(inner) {
+						cands = append(cands, abs(inner[i+2]))
+					} else if len(w) > 2 && strings.HasPrefix(w, "-f") {
+						cands = append(cands, abs(w[2:]))
+					}
+				}
+			}
 			if ok && isShell && code != "" && depth < 3 {
 				iv := a.shell(code, depth+1)
 				if iv.bad != "" && v.bad == "" {
@@ -353,6 +368,14 @@ func (a *analyzer) shell(text string, depth int) verdict {
 		if v.bad == "" {
 			if why := backdoor(c, inner, expand); why != "" {
 				v.bad, v.badLine = why, shown
+			}
+		}
+		if v.bad == "" && depth < 2 {
+			for _, u := range startedUnits(inner) {
+				if file, why := a.unitBad(u, depth); why != "" {
+					v.bad, v.badLine, v.badProgram = "starts the systemd unit "+u+" ("+file+"), whose command "+why, shown, file
+					break
+				}
 			}
 		}
 		if v.active == "" && (wrapped || c.opaque || !pathOK || !(inlineOK && writesOK(c)) && !a.harmless(c, inner, assigns, funcs)) {
@@ -475,13 +498,101 @@ func (a *analyzer) follow(p string, depth int) string {
 	return a.script(b).bad
 }
 
+// startVerbs are the systemctl verbs that start a unit.
+var startVerbs = map[string]bool{"start": true, "restart": true, "try-restart": true, "reload-or-restart": true, "try-reload-or-restart": true, "enable": true, "reenable": true, "isolate": true}
+
+// startedUnits returns the units a systemctl command starts.
+func startedUnits(argv []string) []string {
+	if len(argv) < 3 || path.Base(argv[0]) != "systemctl" {
+		return nil
+	}
+	verb, rest := firstVerb(argv[1:], systemctlValued)
+	if !startVerbs[verb] {
+		return nil
+	}
+	var out []string
+	for _, u := range nonOptions(rest) {
+		if len(out) < 8 {
+			out = append(out, unitName(u))
+		}
+	}
+	return out
+}
+
+// unitName completes a unit name the way systemctl does ("x" is
+// "x.service").
+func unitName(u string) string {
+	u = path.Base(u)
+	if path.Ext(u) == "" {
+		u += ".service"
+	}
+	return u
+}
+
+// unitBad looks at the system unit a hook starts. When no package
+// installed the unit file (or it was changed) its commands are read: file
+// is the unit file and why says what is suspicious about them ("" when
+// nothing is, or the unit is not found or is as packaged).
+func (a *analyzer) unitBad(name string, depth int) (file, why string) {
+	if len(name) > 255 || strings.ContainsAny(name, "$`*?") {
+		return "", ""
+	}
+	if r, ok := a.unitWhy[name]; ok {
+		return r[0], r[1]
+	}
+	if !a.unitsSet {
+		a.units, a.unitsSet = systemdunits.Units(a.ctx), true
+	}
+	// "x@eth0.service" is an instance of the template "x@.service".
+	tmpl := name
+	if i := strings.IndexByte(name, '@'); i >= 0 {
+		tmpl = name[:i+1] + path.Ext(name)
+	}
+	best := -1
+	for i, u := range a.units {
+		if !u.Dropin && (u.Unit == name || u.Unit == tmpl) && (best < 0 || u.Prio < a.units[best].Prio) {
+			best = i
+		}
+	}
+	if a.unitWhy == nil {
+		a.unitWhy = map[string][2]string{}
+	}
+	a.unitWhy[name] = [2]string{}
+	if best < 0 {
+		return "", ""
+	}
+	file = a.units[best].File
+	if own, _ := systemdunits.Own(a.ctx, file); own == systemdunits.OwnSame {
+		return "", ""
+	}
+	b, err := a.ctx.Root.ReadFileLimit(file, maxFollow)
+	if err != nil {
+		return "", ""
+	}
+	for _, e := range systemdunits.Parse(b) {
+		if !systemdunits.IsExecKey(e.Key) {
+			continue
+		}
+		if v := a.shell(systemdunits.StripPrefixes(e.Value), depth+1); v.bad != "" {
+			why = v.bad
+			break
+		}
+	}
+	a.unitWhy[name] = [2]string{file, why}
+	return file, why
+}
+
 // wrappers run the program given as their argument. The neutral ones do
 // not change what the command is; the others (detaching, changing user)
 // make it worth a look by themselves.
-var wrappers = map[string]bool{"exec": true, "command": true, "builtin": true, "nice": true, "ionice": true, "env": false, "nohup": false, "setsid": false, "sudo": false, "timeout": false, "stdbuf": false, "chroot": false, "flock": false, "busybox": false}
+var wrappers = map[string]bool{"exec": true, "command": true, "builtin": true, "nice": true, "ionice": true, "env": false, "nohup": false, "setsid": false, "sudo": false, "timeout": false, "stdbuf": false, "chroot": false, "flock": false, "busybox": false, "systemd-run": false}
 
 // wrapperValue lists wrapper options that take a value.
 var wrapperValue = map[string]bool{"-n": true, "-c": true, "-u": true, "-p": true, "-C": true, "-g": true, "-k": true, "-s": true, "-i": false, "-o": true, "-e": true, "--unset": true, "--adjustment": true, "--chdir": true, "--class": true, "--classdata": true, "--user": true, "--group": true, "--signal": true, "--kill-after": true}
+
+// systemdRunValue lists the systemd-run options that take a value as their
+// next word.
+var systemdRunValue = map[string]bool{"-u": true, "--unit": true, "-p": true, "--property": true, "--description": true, "--slice": true, "--uid": true, "--gid": true, "--nice": true, "-E": true, "--setenv": true, "-M": true, "--machine": true, "-H": true, "--host": true, "--on-active": true, "--on-boot": true, "--on-startup": true, "--on-unit-active": true, "--on-unit-inactive": true, "--on-calendar": true, "--timer-property": true, "--path-property": true, "--socket-property": true, "--working-directory": true, "--service-type": true, "-t": false}
 
 // unwrap skips leading wrapper commands and returns the command they run.
 // wrapped is true when a wrapper other than a neutral one was skipped.
@@ -500,7 +611,7 @@ func unwrap(argv []string) (inner []string, wrapped bool) {
 		}
 		i := 1
 		for i < len(argv) && strings.HasPrefix(argv[i], "-") && argv[i] != "-" {
-			if wrapperValue[argv[i]] {
+			if b == "systemd-run" && systemdRunValue[argv[i]] || b != "systemd-run" && wrapperValue[argv[i]] {
 				i++
 			}
 			i++

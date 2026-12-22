@@ -1,0 +1,14 @@
+#!/bin/sh
+# atrun uid=0 gid=0
+# mail root 0
+umask 22
+HOSTNAME=e804734bd5e1; export HOSTNAME
+HOME=/root; export HOME
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin; export PATH
+PWD=/; export PWD
+cd / || {
+	 echo 'Execution directory inaccessible' >&2
+	 exit 1
+}
+echo hello > /dev/null
+

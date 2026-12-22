@@ -21,7 +21,7 @@ spoor never writes to the scanned disk. Mount it read-only anyway.
 
 | Works | Skipped |
 | --- | --- |
-| Accounts, cron, systemd units, init scripts, shell start files, user autostart, SSH keys and settings, sudoers, PAM, preload, the configuration part of kernel modules, package file hashes, unowned programs, SUID files, web shells, known-malware hashes, who can change what root runs, Redis traces in files and settings, Docker settings and container records, programs in temporary directories, locked files, event hooks, login records (24 of 30 checks) | The live-only checks: hidden processes, deleted executables, process locations, listening ports, outbound connections, programs reading raw network traffic (and the parts of other checks that read running processes: loaded kernel modules, running Redis servers, locked programs that are running, a log file deleted while the logger still writes to it) |
+| Accounts, cron, systemd units, init scripts, shell start files, user autostart, SSH keys and settings, sudoers, PAM, preload, the configuration part of kernel modules, package file hashes, unowned programs, SUID files, web shells, known-malware hashes, who can change what root runs, Redis traces in files and settings, Docker settings and container records, programs in temporary directories, locked files, event hooks, login records, kernel-started programs in settings files (25 of 32 checks) | The live-only checks: hidden processes, deleted executables, process locations, listening ports, outbound connections, programs reading raw network traffic, shells wired to a network connection (and the parts of other checks that read running processes: loaded kernel modules, the running kernel's own values, running Redis servers, locked programs that are running, a log file deleted while the logger still writes to it) |
 
 Skipped checks are listed with `-v` and appear as `"status": "skipped"` in `--json`.
 
@@ -111,7 +111,7 @@ docker run --rm --pid=host -v /:/host:ro ghcr.io/corvus-gateway/spoor
 
 The image's default command is `scan --root /host --proc /proc`. `-v /:/host:ro` mounts the
 host's file system read-only, and `--pid=host` makes `/proc` in the container show the host's
-processes, so all 30 checks run. Without `--pid=host`, skip the process checks:
+processes, so all 32 checks run. Without `--pid=host`, skip the process checks:
 
 ```sh
 docker run --rm -v /:/host:ro ghcr.io/corvus-gateway/spoor scan --root /host --proc -

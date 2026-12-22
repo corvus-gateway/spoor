@@ -147,7 +147,7 @@ func unescape(s string) (int, string) {
 		}
 	case 'u':
 		if len(s) >= 6 {
-			if v, err := strconv.ParseUint(s[2:6], 16, 32); err == nil {
+			if v, err := strconv.ParseUint(s[2:6], 16, 16); err == nil {
 				return 6, string(rune(v))
 			}
 		}

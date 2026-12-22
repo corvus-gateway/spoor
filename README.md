@@ -46,7 +46,8 @@ If spoor helps you look after a server, a star on GitHub helps other people who 
 spoor is a free, open-source (Apache-2.0) **intrusion trace scanner** for people who run their
 own Linux servers but are not security experts. It looks at the places intruders leave traces
 (extra root accounts, cron jobs, systemd services, SSH keys, PAM, preload libraries, changed
-system programs, hidden or deleted processes, miners, web shells), explains every finding in
+system programs, hidden or deleted processes, miners, web shells, guessed passwords in the
+login records, backdoors that listen without an open port), explains every finding in
 plain words with a command to check it yourself, and can then keep watching those places and
 tell you when something new appears. It sends nothing anywhere unless you set up an alert
 channel.
@@ -73,6 +74,16 @@ Read these first. spoor is useful within them, and misleading if you forget them
   knows. spoor never says a server is clean.
 - **Containers are seen only from the host** in 0.x: their processes and sockets, not the
   files inside their images.
+- **Login records can be edited.** The [login-records](checks/login-records/README.md) check
+  reads what the server wrote down (`auth.log` or `secure`, the journal, wtmp and btmp). An
+  intruder with root can remove lines from all of them. spoor reports the damage a cleaner
+  leaves (blanked records, an emptied file, sessions with no log line), not lines that were
+  removed without a mark. Guessing spread thinly over many addresses is not recognised as
+  guessing.
+- **eBPF is seen only through the processes that hold it.** The
+  [packet-sniffers](checks/packet-sniffers/README.md) check reads `/proc`; it does not ask the
+  kernel for its list of eBPF programs. A program left attached in the kernel with no process
+  holding it is not listed.
 - **The known-malware list is narrow.** It holds about 1,600 SHA-256 hashes of Linux server
   malware from MalwareBazaar (miners, botnets and backdoors such as Kinsing, Kaiji, Tsunami
   and XorDDoS), refreshed monthly. A hash only matches an exact file, so new or rebuilt
@@ -92,10 +103,13 @@ positive report makes spoor better.
 ## Features
 
 **First scan**
-- 27 checks of the places intruders use to stay in, mapped to [MITRE ATT&CK](https://attack.mitre.org/matrices/enterprise/linux/) ([list](#checks))
+- 30 checks of the places intruders use to stay in, mapped to [MITRE ATT&CK](https://attack.mitre.org/matrices/enterprise/linux/) ([list](#checks))
 - Also looks at two common ways in, a Redis server and a Docker API left open, and at what a break-in leaves lying around: programs in `/tmp` and `/dev/shm`, files locked with `chattr +i`
+- Reads the login records (`auth.log`, `secure`, the journal, wtmp, btmp): password guessing that ended in a login, root logging in with a password from the internet, records that were blanked or emptied
+- Finds the quieter ways to stay in: commands root runs on events (package manager, login message, network and log rotation hooks), PHP `auto_prepend_file` settings, and backdoors that open no port but read raw network traffic (BPFDoor-style packet sockets, eBPF)
 - Works on the first run: system files are compared with the package database (dpkg or rpm), not with a snapshot you had to take earlier
 - Four grades (Known malicious, Suspicious, Needs review, Info); each finding says **why** it may be a trace, **a command to check** it yourself and **when it is normal**
+- Findings of different checks about the same file or process point at each other (`also:` line), so one planted file reads as one thing to look at
 - Exit codes for scripts: `0` nothing found, `1` needs review, `2` suspicious or known malicious, `3` error
 
 **Accept and baseline**
@@ -105,13 +119,14 @@ positive report makes spoor better.
 
 **Watch mode and alerts**
 - `spoor enable` installs a systemd service and a daily timer (or a cron entry without systemd)
-- Account, cron, systemd, SSH, sudo, PAM, preload, Redis and Docker changes are checked within about 2 seconds (inotify); processes, ports and kernel modules every minute
+- Account, cron, systemd, SSH, sudo, PAM, preload, event hook, Redis and Docker changes are checked within about 2 seconds (inotify); processes, ports, raw-traffic readers and kernel modules every minute
 - Alerts about **new** findings by mail, Telegram, Discord, Slack, ntfy or webhook, and always to the system log
 - Package updates by apt, dnf, yum or rpm do not cause alerts; a stopped watcher does
 
 **Output and automation**
 - Text for people, colored on a terminal; `--json` for scripts, `--sarif` (SARIF 2.1.0) for code scanning dashboards
 - Interface in English or Korean (`--lang ko`); the texts of the findings are English for now
+- `--summary` (`-q`) prints only the verdict box, for a cron mail; `--min-grade suspicious` lists only the worst findings
 - `--check` / `--skip` to run a subset, `--timeout` per check
 
 **Offline and container use**
@@ -213,7 +228,9 @@ was made by this repository's release workflow. Build provenance:
 The report lists the findings worst grade first, numbered, each with **why** it was
 reported, a **check** command to look yourself and when it is **normal**. It ends with a
 summary box (the count per grade, a one-line verdict and the next steps), so the verdict is
-on screen when the scan finishes:
+on screen when the scan finishes. When several checks report the same file or process, each
+of those findings names the others in an `also:` line. Before the box, a short `Notes` block
+says what the scan could not look at (for example without root):
 
 ```text
 ════════════════════════════════════════════════════════════════════════════════
@@ -252,6 +269,7 @@ sudo spoor scan --no-baseline         # show accepted findings too
 ```
 
 Useful scan options: `--all` (show info items), `-v` (notes, skipped checks, timings),
+`--summary` or `-q` (only the header and the summary box), `--min-grade suspicious`,
 `--check cron,ssh-keys`, `--skip webshell`, `--lang ko`, `--no-color`, `--ascii` (plain `=` `-`
 rules; the default when the locale is not UTF-8). See `spoor scan -h` and
 [docs/output.md](docs/output.md).
@@ -271,9 +289,9 @@ files `enable` would write.
 
 | What | How often |
 |---|---|
-| Accounts, cron, systemd units, SSH keys and settings, sudoers, PAM, preload, init scripts, shell start files, user autostart, Redis traces, Docker settings and containers, locked files | within about 2 seconds of a change (inotify) |
-| Processes, listening ports, outbound connections, kernel modules | every minute (`--quick-interval`) |
-| Package file hashes, SUID files, unowned programs, web shells, known malware, programs in temporary directories | daily full scan |
+| Accounts, cron, systemd units, SSH keys and settings, sudoers, PAM, preload, init scripts, shell start files, user autostart, event hooks (package manager, login message, network, log rotation), login records (when `/var/log/wtmp` changes), Redis traces, Docker settings and containers, locked files | within about 2 seconds of a change (inotify) |
+| Processes, listening ports, outbound connections, programs holding raw or packet sockets or eBPF objects, kernel modules | every minute (`--quick-interval`) |
+| Package file hashes, SUID files, unowned programs, web shells and PHP prepend settings, known malware, programs in temporary directories, the whole of the login logs | daily full scan |
 
 Channels: `mail:ADDR`, `telegram:TOKEN@CHAT`, `discord:URL`, `slack:URL`, `ntfy:TOPIC`,
 `webhook:URL`; the system log always gets every alert ([docs/notify.md](docs/notify.md)).
@@ -291,6 +309,7 @@ false positives and how to verify by hand ([overview](docs/checks.md)).
 | [cron](checks/cron/README.md) | Cron jobs that download and run code, base64 payloads, programs in temp paths | T1053.003 | Info – Suspicious |
 | [deleted-exe](checks/deleted-exe/README.md) | Processes running from a deleted file or from memory (live only) | T1070.004 | Review – Malicious |
 | [docker-abuse](checks/docker-abuse/README.md) | Docker API open to the network, containers that hold the server (its disk, the Docker socket, privileged mode) or were started with a dropper or miner command | T1610, T1611, T1133 | Info – Suspicious |
+| [event-hooks](checks/event-hooks/README.md) | Scripts and commands root runs when something happens: package manager hooks (APT, dpkg, dnf), login message scripts, network, log rotation, module load, sleep and shutdown hooks | T1546, T1546.016, T1037 | Info – Suspicious |
 | [file-attrs](checks/file-attrs/README.md) | Files locked with `chattr +i`/`+a` where intruders protect their traces; `chattr` or `lsattr` missing, replaced or renamed | T1222.002, T1562.001 | Info – Suspicious |
 | [hidden-proc](checks/hidden-proc/README.md) | Processes hidden from the process list (live only) | T1014 | Suspicious – Malicious |
 | [init-scripts](checks/init-scripts/README.md) | `rc.local` and SysV init scripts | T1037.004 | Info – Suspicious |
@@ -298,7 +317,9 @@ false positives and how to verify by hand ([overview](docs/checks.md)).
 | [known-malware](checks/known-malware/README.md) | Files whose SHA-256 is on a known-malware list | T1588.001 | Malicious |
 | [ld-preload](checks/ld-preload/README.md) | `/etc/ld.so.preload`, `LD_PRELOAD`, writable library paths | T1574.006 | Info – Suspicious |
 | [listening-ports](checks/listening-ports/README.md) | Listening ports and the programs behind them (live only) | T1205, T1571 | Info – Suspicious |
+| [login-records](checks/login-records/README.md) | Login records (`auth.log`, `secure`, the journal, wtmp, btmp): password guessing that ended in a login, root or service accounts logging in with a password, records blanked, emptied or out of step | T1110, T1078, T1070.002 | Info – Suspicious |
 | [outbound-conn](checks/outbound-conn/README.md) | Connections to mining pools and miner ports (live only) | T1496 | Review – Suspicious |
+| [packet-sniffers](checks/packet-sniffers/README.md) | Programs that read raw network traffic through packet or raw sockets or eBPF, the way passive backdoors such as BPFDoor wait for a magic packet (live only) | T1205.002, T1040 | Info – Suspicious |
 | [pam](checks/pam/README.md) | PAM modules and configuration | T1556.003 | Info – Suspicious |
 | [pkg-tampered](checks/pkg-tampered/README.md) | Package files changed from their recorded hash | T1554 | Suspicious – Malicious |
 | [pkg-unowned](checks/pkg-unowned/README.md) | Programs in system paths that no package installed | T1036 | Info – Malicious |
@@ -312,7 +333,7 @@ false positives and how to verify by hand ([overview](docs/checks.md)).
 | [systemd-units](checks/systemd-units/README.md) | System-wide systemd services, timers and drop-ins | T1543.002, T1053.006 | Info – Suspicious |
 | [temp-files](checks/temp-files/README.md) | Programs, dropper scripts and miner settings lying in `/tmp`, `/var/tmp`, `/dev/shm` and `/dev` | T1036.005, T1564.001, T1105 | Review – Malicious |
 | [user-autostart](checks/user-autostart/README.md) | Per-user systemd units and desktop autostart entries | T1543.002, T1547.013 | Info – Suspicious |
-| [webshell](checks/webshell/README.md) | Web shells in web roots | T1505.003 | Review – Suspicious |
+| [webshell](checks/webshell/README.md) | Web shells in web roots; PHP settings that run a file before every page (`auto_prepend_file` in `php.ini`, `.user.ini`, `.htaccess`) | T1505.003 | Review – Suspicious |
 | [writable-exec](checks/writable-exec/README.md) | Programs and scripts root runs automatically that a non-root user can change | T1574.010, T1574.005 | Info – Suspicious |
 
 "Malicious" is given only when a file's SHA-256 is on a known-malware list. "Live only" checks
@@ -328,7 +349,7 @@ sudo spoor scan --sarif > spoor.sarif     # SARIF 2.1.0, for code scanning dashb
 The exit code is the same as for text output. Fields: [docs/output.md](docs/output.md).
 
 If the kernel may be compromised, mount the disk (or a snapshot) read-only on another Linux
-machine and scan it there. Live-only checks are skipped; 22 of 27 run.
+machine and scan it there. Live-only checks are skipped; 24 of 30 run.
 
 ```sh
 sudo mount -o ro /dev/sdb1 /mnt/suspect

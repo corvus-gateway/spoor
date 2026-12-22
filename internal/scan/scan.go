@@ -208,7 +208,8 @@ type RunOptions struct {
 }
 
 // Run executes checks against env. Findings are normalized, de-duplicated
-// by ID and sorted by severity (worst first), then check, then key.
+// by ID and sorted by severity (worst first), then check, then key; then
+// findings of different checks about the same object are linked (Relate).
 func Run(ctx context.Context, env *Env, checks []check.Check, ro RunOptions) *Result {
 	if ro.Timeout == 0 {
 		ro.Timeout = 10 * time.Minute
@@ -251,6 +252,7 @@ func Run(ctx context.Context, env *Env, checks []check.Check, ro RunOptions) *Re
 		}
 	}
 	SortFindings(res.Findings)
+	res.Relate()
 	res.Duration = time.Since(now)
 	if !ro.Now.IsZero() {
 		res.Duration = 0
@@ -278,7 +280,7 @@ func runOne(ctx context.Context, env *Env, c check.Check, ro RunOptions, now tim
 			out = nil
 		}
 		run.Duration = time.Since(start)
-		run.Notes = cc.Notes()
+		run.Notes = uniqueNotes(cc.Notes())
 	}()
 	fs, err := c.Run(cc)
 	if err != nil {
@@ -294,6 +296,20 @@ func runOne(ctx context.Context, env *Env, c check.Check, ro RunOptions, now tim
 	}
 	run.Findings = len(fs)
 	return run, fs
+}
+
+// uniqueNotes drops repeats of a note a check recorded more than once (the
+// same unreadable directory met on two ways), keeping the first.
+func uniqueNotes(notes []string) []string {
+	seen := map[string]bool{}
+	out := notes[:0]
+	for _, n := range notes {
+		if !seen[n] {
+			seen[n] = true
+			out = append(out, n)
+		}
+	}
+	return out
 }
 
 // SortFindings orders findings worst first, then by check and key.

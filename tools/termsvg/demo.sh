@@ -17,7 +17,9 @@ IMAGE=${IMAGE:-debian:12}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-version=$(git describe --tags --abbrev=0 2>/dev/null || echo dev)
+# The version shown in the report header: the newest tag, or SPOOR_DEMO_VERSION
+# when the images are made for a release that is not tagged yet.
+version=${SPOOR_DEMO_VERSION:-$(git describe --tags --abbrev=0 2>/dev/null || echo dev)}
 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${version#v}" -o "$work/spoor" ./cmd/spoor
 
 cat >"$work/run.sh" <<'IN'

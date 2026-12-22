@@ -247,6 +247,8 @@ cron|suspicious|/etc/cron.d/sysupdate|cron.d job curl | sh
 cron|suspicious|@usercron|user crontab @reboot /dev/shm program
 redis-abuse|suspicious|@rediscron|Redis database dump saved as the crontab of root
 redis-abuse|suspicious|/etc/redis/redis.conf|redis.conf saving the database as authorized_keys
+login-records|suspicious|guessed:203.0.113.50|60 failed passwords from 203.0.113.50, then an accepted password for root
+login-records|suspicious|tamper:zeroed:/var/log/wtmp|wtmp with three records blanked out between real ones
 systemd-units|suspicious|dbus-helper.service|enabled unit running /tmp program
 user-autostart|suspicious|/home/guestx/.config/systemd/user|user unit with reverse shell
 shell-init|suspicious|/root/.bashrc|.bashrc reverse shell
@@ -270,8 +272,13 @@ deleted-exe|suspicious|/var/tmp/.upd|process from a deleted file
 known-malware|malicious|/tmp/spoor-selftest|known-malware self-test file
 webshell|suspicious|/var/www/html/wp-cache.php|PHP web shell eval($_POST)
 webshell|suspicious|wp-content/uploads/.htaccess|uploads .htaccess running .jpg as PHP
+webshell|suspicious|/var/www/html/.user.ini|.user.ini running an uploaded x.jpg before every PHP page
+event-hooks|suspicious|@pkghook|package manager hook (APT setting or dnf plugin) starting a /tmp program
+event-hooks|suspicious|/etc/update-motd.d/137-python-upgrades|login message script with a reverse shell
+event-hooks|suspicious|/etc/NetworkManager/dispatcher.d/90-ifup.bak|network event script named like a backup file that adds a login key
 listening-ports|suspicious|socat|socat bind shell on port 4444
 listening-ports|suspicious|/etc/kinsing|renamed listener in /etc on port 4445
+packet-sniffers|suspicious|@sniffer|packet socket held by a deleted /dev/shm program named like a daemon (BPFDoor)
 temp-files|suspicious|/dev/shm/.x/kswapd0|stopped program in a hidden /dev/shm directory
 temp-files|suspicious|/dev/shm/.x/go|dropper stage without a #! line in /dev/shm
 temp-files|suspicious|/var/tmp/.cache/config.json|XMRig-style settings file in /var/tmp
@@ -345,6 +352,20 @@ case " $PARTS " in *" detect "*)
 	say ""
 	say "  all findings after planting: malicious=$(count "$WORK/detect.json" malicious) suspicious=$(count "$WORK/detect.json" suspicious) review=$(count "$WORK/detect.json" review) info=$(count "$WORK/detect.json" info)"
 	if [ -n "${SPOOR_IT_VERBOSE:-}" ]; then list "$WORK/detect.json" malicious suspicious review; fi
+	# Related findings ("related" in JSON): several checks report the same planted
+	# file. Every ID must be a finding of another check in this scan and the link
+	# must go both ways; the planted traces must give at least one such pair.
+	bad=$(jq -r '(.findings | map({key: .id, value: .}) | from_entries) as $f
+		| .findings[] | . as $a | (.related // [])[]
+		| select(($f[.] == null) or ($f[.].check == $a.check) or ((($f[.].related // []) | index($a.id)) == null))
+		| "\($a.id) -> \(.)"' "$WORK/detect.json")
+	nrel=$(jq -r '[.findings[] | select((.related // []) | length > 0)] | length' "$WORK/detect.json")
+	say "  related findings (same file or process, different checks): $nrel"
+	if [ -n "$bad" ] || [ "$nrel" -eq 0 ]; then
+		say "FAIL detect: related findings are missing or inconsistent"
+		[ -z "$bad" ] || printf '%s\n' "$bad" | sed 's/^/    /'
+		FAILED=1
+	fi
 	;;
 esac
 

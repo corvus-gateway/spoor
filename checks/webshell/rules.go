@@ -17,6 +17,8 @@ const (
 	langCGI // Perl, Python or shell script in cgi-bin, or *.cgi
 	// langHtaccess is an Apache .htaccess file.
 	langHtaccess
+	// langUserIni is a per-directory PHP settings file (.user.ini).
+	langUserIni
 )
 
 // hit is one matched rule.

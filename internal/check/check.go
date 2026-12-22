@@ -173,6 +173,12 @@ type Finding struct {
 	// example a file's hash). An accepted finding whose fingerprint changes
 	// is reported again. Empty means "never changes".
 	Fingerprint string `json:"fingerprint,omitempty"`
+	// Related lists the IDs of findings of other checks in the same scan
+	// that concern the same object (the same file or process). The scan
+	// runner fills it after all checks ran; checks leave it empty. It is
+	// not part of the finding's identity: ID, Key and Fingerprint do not
+	// depend on it.
+	Related []string `json:"related,omitempty"`
 }
 
 // MakeID derives the stable finding ID from a check ID and a key.
@@ -238,7 +244,9 @@ type Context struct {
 }
 
 // Note records a remark that is not a finding (a file that could not be
-// read, a feature that was unavailable). Notes appear in verbose output.
+// read, a feature that was unavailable). Notes appear in verbose output and
+// in JSON; the report also lists the ones that say something was not looked
+// at ("could not read ...", "... were not checked") before its summary.
 func (c *Context) Note(format string, args ...any) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

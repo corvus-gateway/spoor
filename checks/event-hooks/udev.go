@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	systemdunits "github.com/corvus-gateway/spoor/checks/systemd-units"
+	"github.com/corvus-gateway/spoor/internal/sysview"
 )
 
 // udevDirs are the rule directories in udev's order of priority: a file
@@ -357,7 +358,9 @@ func safeName(s string) string {
 
 // udevResolve gives a program named without a path the directory udev
 // runs it from (/usr/lib/udev; never the program search path).
-func (r *run) udevResolve(text string) string {
+func (r *run) udevResolve(text string) string { return udevResolveIn(r.ctx.Root, text) }
+
+func udevResolveIn(root *sysview.Root, text string) string {
 	t := strings.TrimLeft(text, " \t")
 	i := strings.IndexAny(t, " \t")
 	if i < 0 {
@@ -369,7 +372,7 @@ func (r *run) udevResolve(text string) string {
 	}
 	dir := udevLibexec[0]
 	for _, d := range udevLibexec {
-		if _, err := r.ctx.Root.Stat(path.Join(d, prog)); err == nil {
+		if _, err := root.Stat(path.Join(d, prog)); err == nil {
 			dir = d
 			break
 		}

@@ -119,6 +119,9 @@ type run struct {
 	unchecked []string // live settings whose program could not be looked at
 	denied    []string
 	claimed   map[string]bool
+	// sink, when set, takes every setting instead of grading it, and no
+	// finding is made (Settings, export.go).
+	sink func(*setting)
 }
 
 // Run reads the settings files, then the running kernel.
@@ -162,6 +165,9 @@ func (Check) Run(ctx *check.Context) ([]check.Finding, error) {
 // written twice in one file) the more severe one is kept, and the
 // fingerprints are combined.
 func (r *run) add(f check.Finding) {
+	if r.sink != nil {
+		return
+	}
 	f.Title, f.Reason = cleanText(f.Title), cleanText(f.Reason)
 	for k, v := range f.Evidence {
 		f.Evidence[k] = cleanText(v)

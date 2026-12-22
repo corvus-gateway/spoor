@@ -1,7 +1,8 @@
 // Package writableexec implements the "writable-exec" check: programs,
 // scripts, libraries and configuration that root runs or reads on its own
-// (systemd services, cron jobs, boot scripts, shell start files, the
-// dynamic linker, PAM, sudo rules) which a non-root user can change.
+// (systemd services, cron and at jobs, boot scripts, shell start files,
+// the dynamic linker, PAM, sudo rules, udev rules, D-Bus services, event
+// hooks, the programs the kernel starts) which a non-root user can change.
 //
 // Other checks look at what such files contain and where they live; this
 // one looks at who can change them. A root service whose script sits in a
@@ -40,7 +41,11 @@ func (Check) Meta() check.Meta {
 			"/var/spool/cron", "/var/spool/cron/crontabs", "/etc/init.d", "/etc/rc.local", "/etc/profile", "/etc/profile.d",
 			"/etc/ld.so.preload", "/etc/ld.so.conf", "/etc/ld.so.conf.d", "/etc/pam.d", "/etc/sudoers", "/etc/sudoers.d", "/root",
 			"/etc/environment", "/etc/login.defs", "/etc/update-motd.d", "/etc/logrotate.d", "/etc/apt/apt.conf.d", "/etc/systemd/system-generators",
-			"/etc/systemd/system.conf", "/etc/systemd/system.conf.d", "/usr/local/sbin", "/usr/local/bin"},
+			"/etc/systemd/system.conf", "/etc/systemd/system.conf.d", "/usr/local/sbin", "/usr/local/bin",
+			"/etc/udev/rules.d", "/etc/dbus-1/system-services", "/etc/dbus-1/system.d", "/etc/sysctl.conf", "/etc/sysctl.d", "/etc/binfmt.d",
+			"/etc/default/grub", "/etc/default/grub.d", "/etc/grub.d", "/etc/modprobe.d", "/etc/xinetd.d", "/etc/inetd.conf", "/etc/dpkg/dpkg.cfg.d",
+			"/var/spool/cron/atjobs", "/var/spool/at", "/var/spool/atjobs", "/etc/NetworkManager/dispatcher.d", "/etc/networkd-dispatcher/*.d",
+			"/etc/systemd/system-sleep", "/etc/dhcp"},
 		NeedsProc: false,
 	}
 }
@@ -48,6 +53,7 @@ func (Check) Meta() check.Meta {
 // Run collects what root runs automatically and checks who can change it.
 func (c Check) Run(ctx *check.Context) ([]check.Finding, error) {
 	col := newCollector(ctx)
+	col.fake = c.owners
 	col.collect()
 	if ctx.Err() != nil {
 		return nil, ctx.Err()

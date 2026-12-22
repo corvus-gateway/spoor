@@ -1,7 +1,8 @@
 // Package eventhooks implements the "event-hooks" check: places where root
 // runs a script or a command when something happens (a package is
 // installed, someone logs in, a network connection comes up, a log is
-// rotated, a kernel module is loaded, a connection reaches inetd).
+// rotated, a kernel module is loaded, a connection reaches inetd, a device
+// appears, a D-Bus name is called).
 //
 // Intruders like these places because nothing lists them: a line in an APT
 // configuration file runs at every package operation, a script in
@@ -36,8 +37,8 @@ type Check struct{}
 func (Check) Meta() check.Meta {
 	return check.Meta{
 		ID:     "event-hooks",
-		Title:  "Scripts root runs on events (package, login, network, log rotation hooks)",
-		Attack: []string{"T1546", "T1546.016", "T1037", "T1059"},
+		Title:  "Scripts root runs on events (package, login, network, log rotation, device and D-Bus hooks)",
+		Attack: []string{"T1546", "T1546.016", "T1546.017", "T1037", "T1059"},
 		Tier:   check.TierFile,
 		Watch: []string{
 			"/etc/apt/apt.conf", "/etc/apt/apt.conf.d", "/etc/dpkg/dpkg.cfg", "/etc/dpkg/dpkg.cfg.d",
@@ -54,6 +55,9 @@ func (Check) Meta() check.Meta {
 			"/etc/initramfs-tools/hooks", "/etc/initramfs-tools/scripts/*",
 			"/etc/systemd/system-sleep", "/usr/lib/systemd/system-sleep", "/usr/lib/systemd/system-shutdown",
 			"/etc/rc.modules", "/etc/sysconfig/modules",
+			"/etc/udev/rules.d", "/run/udev/rules.d", "/usr/lib/udev/rules.d", "/usr/local/lib/udev/rules.d",
+			"/etc/dbus-1/system-services", "/run/dbus-1/system-services", "/usr/share/dbus-1/system-services", "/usr/local/share/dbus-1/system-services",
+			"/etc/dbus-1/system.d", "/etc/dbus-1/system.conf", "/etc/dbus-1/system-local.conf",
 		},
 	}
 }
@@ -311,7 +315,7 @@ func (Check) Run(ctx *check.Context) ([]check.Finding, error) {
 		}
 		r.place(pl)
 	}
-	steps := []func(){r.apt, r.dpkgCfg, r.dnf, r.logrotate, r.modprobe, r.inetd, r.interfaces, r.dpkgScripts}
+	steps := []func(){r.apt, r.dpkgCfg, r.dnf, r.logrotate, r.modprobe, r.inetd, r.interfaces, r.udev, r.dbus, r.dpkgScripts}
 	for _, step := range steps {
 		if ctx.Err() != nil {
 			return r.out, ctx.Err()
@@ -463,6 +467,9 @@ type hook struct {
 	notRun string
 	binary bool
 	extra  map[string]string
+	// listed replaces the words of the Info listing for hooks whose
+	// harmless commands are not "prints, signals a service or tidies up".
+	listed string
 }
 
 // read reads a hook file and its package state. ok is false when the file
@@ -624,6 +631,10 @@ func (r *run) report(h hook) {
 		f.Severity = check.Info
 		f.Title = strings.ToUpper(k.what[:1]) + k.what[1:] + " " + p + " (only prints, signals a service or tidies up)"
 		f.Reason = "Listed so that new or changed hooks are noticed: " + unowned + ". Its commands only print text, tell a service to reload or remove cached files."
+		if h.listed != "" {
+			f.Title = strings.ToUpper(k.what[:1]) + k.what[1:] + " " + p + " (not from a package)"
+			f.Reason = "Listed so that new or changed hooks are noticed: " + unowned + ", and " + h.listed + "."
+		}
 	}
 	r.add(f)
 }

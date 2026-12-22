@@ -1,0 +1,18 @@
+#!/bin/sh
+# atrun uid=0 gid=0
+# mail root 0
+umask 22
+HOSTNAME=46d84724ff50; export HOSTNAME
+PWD=/; export PWD
+container=oci; export container
+HOME=/root; export HOME
+SHLVL=1; export SHLVL
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin; export PATH
+cd / || {
+	 echo 'Execution directory inaccessible' >&2
+	 exit 1
+}
+${SHELL:-/bin/sh} << 'marcinDELIMITER2a6383ad'
+echo hello > /dev/null
+
+marcinDELIMITER2a6383ad

@@ -103,7 +103,7 @@ positive report makes spoor better.
 ## Features
 
 **First scan**
-- 30 checks of the places intruders use to stay in, mapped to [MITRE ATT&CK](https://attack.mitre.org/matrices/enterprise/linux/) ([list](#checks))
+- 32 checks of the places intruders use to stay in, mapped to [MITRE ATT&CK](https://attack.mitre.org/matrices/enterprise/linux/) ([list](#checks))
 - Also looks at two common ways in, a Redis server and a Docker API left open, and at what a break-in leaves lying around: programs in `/tmp` and `/dev/shm`, files locked with `chattr +i`
 - Reads the login records (`auth.log`, `secure`, the journal, wtmp, btmp): password guessing that ended in a login, root logging in with a password from the internet, records that were blanked or emptied
 - Finds the quieter ways to stay in: commands root runs on events (package manager, login message, network and log rotation hooks), PHP `auto_prepend_file` settings, and backdoors that open no port but read raw network traffic (BPFDoor-style packet sockets, eBPF)
@@ -306,13 +306,14 @@ false positives and how to verify by hand ([overview](docs/checks.md)).
 | ID | What it looks at | ATT&CK | Grades |
 |---|---|---|---|
 | [accounts](checks/accounts/README.md) | Extra UID 0 accounts, empty passwords, new login accounts | T1136 | Info – Suspicious |
-| [cron](checks/cron/README.md) | Cron jobs that download and run code, base64 payloads, programs in temp paths | T1053.003 | Info – Suspicious |
+| [cron](checks/cron/README.md) | Cron jobs and queued `at` jobs that download and run code, base64 payloads, programs in temp paths | T1053.003, T1053.002 | Info – Suspicious |
 | [deleted-exe](checks/deleted-exe/README.md) | Processes running from a deleted file or from memory (live only) | T1070.004 | Review – Malicious |
 | [docker-abuse](checks/docker-abuse/README.md) | Docker API open to the network, containers that hold the server (its disk, the Docker socket, privileged mode) or were started with a dropper or miner command | T1610, T1611, T1133 | Info – Suspicious |
-| [event-hooks](checks/event-hooks/README.md) | Scripts and commands root runs when something happens: package manager hooks (APT, dpkg, dnf), login message scripts, network, log rotation, module load, sleep and shutdown hooks | T1546, T1546.016, T1037 | Info – Suspicious |
+| [event-hooks](checks/event-hooks/README.md) | Scripts and commands root runs when something happens: package manager hooks (APT, dpkg, dnf), login message scripts, network, log rotation, module load, udev rules, D-Bus system services, sleep and shutdown hooks | T1546, T1546.016, T1546.017, T1037 | Info – Suspicious |
 | [file-attrs](checks/file-attrs/README.md) | Files locked with `chattr +i`/`+a` where intruders protect their traces; `chattr` or `lsattr` missing, replaced or renamed | T1222.002, T1562.001 | Info – Suspicious |
 | [hidden-proc](checks/hidden-proc/README.md) | Processes hidden from the process list (live only) | T1014 | Suspicious – Malicious |
 | [init-scripts](checks/init-scripts/README.md) | `rc.local` and SysV init scripts | T1037.004 | Info – Suspicious |
+| [kernel-exec](checks/kernel-exec/README.md) | Programs the kernel itself starts as root: crash handler (`core_pattern`), module loader, `binfmt_misc` handlers, `init=` in the kernel command line and GRUB settings | T1546, T1542, T1611 | Info – Suspicious |
 | [kernel-modules](checks/kernel-modules/README.md) | Loaded kernel modules and module load configuration | T1547.006, T1014 | Info – Malicious |
 | [known-malware](checks/known-malware/README.md) | Files whose SHA-256 is on a known-malware list | T1588.001 | Malicious |
 | [ld-preload](checks/ld-preload/README.md) | `/etc/ld.so.preload`, `LD_PRELOAD`, writable library paths | T1574.006 | Info – Suspicious |
@@ -325,6 +326,7 @@ false positives and how to verify by hand ([overview](docs/checks.md)).
 | [pkg-unowned](checks/pkg-unowned/README.md) | Programs in system paths that no package installed | T1036 | Info – Malicious |
 | [proc-location](checks/proc-location/README.md) | Processes running from temporary or hidden directories (live only) | T1036.005 | Review – Suspicious |
 | [redis-abuse](checks/redis-abuse/README.md) | Traces of a Redis server made to write files: a database dump where a cron job or SSH key belongs, settings that point there, odd modules | T1190, T1053.003, T1098.004 | Review – Suspicious |
+| [reverse-shell](checks/reverse-shell/README.md) | Shells and script interpreters whose input and output are a network connection (reverse and bind shells), and netcat or socat passing a connection to a shell (live only) | T1059.004, T1071 | Review – Suspicious |
 | [shell-init](checks/shell-init/README.md) | Shell startup files (`.bashrc`, `/etc/profile.d`, ...) | T1546.004 | Info – Suspicious |
 | [ssh-keys](checks/ssh-keys/README.md) | SSH `authorized_keys` of every account | T1098.004 | Info – Suspicious |
 | [sshd-config](checks/sshd-config/README.md) | SSH server settings | T1098.004 | Info – Suspicious |
@@ -349,7 +351,7 @@ sudo spoor scan --sarif > spoor.sarif     # SARIF 2.1.0, for code scanning dashb
 The exit code is the same as for text output. Fields: [docs/output.md](docs/output.md).
 
 If the kernel may be compromised, mount the disk (or a snapshot) read-only on another Linux
-machine and scan it there. Live-only checks are skipped; 24 of 30 run.
+machine and scan it there. Live-only checks are skipped; 25 of 32 run.
 
 ```sh
 sudo mount -o ro /dev/sdb1 /mnt/suspect

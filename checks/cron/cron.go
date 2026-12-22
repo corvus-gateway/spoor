@@ -24,16 +24,20 @@ import (
 func init() { check.Register(Check{}) }
 
 // Check is the "cron" check.
-type Check struct{}
+type Check struct {
+	// uid overrides the owner of at job files by path (tests only: a test
+	// cannot create files owned by other accounts).
+	uid map[string]int
+}
 
 // Meta describes the check.
 func (Check) Meta() check.Meta {
 	return check.Meta{
 		ID:        "cron",
-		Title:     "Cron jobs (download-and-run, base64, temp paths)",
-		Attack:    []string{"T1053.003"},
+		Title:     "Cron and at jobs (download-and-run, base64, temp paths)",
+		Attack:    []string{"T1053.003", "T1053.002"},
 		Tier:      check.TierFile,
-		Watch:     []string{"/etc/crontab", "/etc/cron.d", "/etc/cron.hourly", "/etc/cron.daily", "/etc/cron.weekly", "/etc/cron.monthly", "/var/spool/cron", "/var/spool/cron/crontabs", "/var/spool/cron/tabs", "/etc/anacrontab"},
+		Watch:     []string{"/etc/crontab", "/etc/cron.d", "/etc/cron.hourly", "/etc/cron.daily", "/etc/cron.weekly", "/etc/cron.monthly", "/var/spool/cron", "/var/spool/cron/crontabs", "/var/spool/cron/tabs", "/etc/anacrontab", "/var/spool/cron/atjobs", "/var/spool/at", "/var/spool/atjobs"},
 		NeedsProc: false,
 	}
 }
@@ -56,11 +60,11 @@ var scriptDirs = []string{"/etc/cron.hourly", "/etc/cron.daily", "/etc/cron.week
 var userDirs = []string{"/var/spool/cron/crontabs", "/var/spool/cron", "/var/spool/cron/tabs"}
 
 // Run reads every crontab and cron script directory.
-func (Check) Run(ctx *check.Context) ([]check.Finding, error) {
+func (c Check) Run(ctx *check.Context) ([]check.Finding, error) {
 	if !ctx.Pkg.Known() {
 		ctx.Note("cron: no package database found; every system cron job is listed")
 	}
-	r := &run{ctx: ctx, seen: map[string]int{}, files: map[string]bool{}}
+	r := &run{ctx: ctx, seen: map[string]int{}, files: map[string]bool{}, uidHook: c.uid}
 	r.crontab("/etc/crontab", fmtSystem, "")
 	r.crontab("/etc/anacrontab", fmtAnacron, "")
 	for _, p := range r.list("/etc/cron.d") {
@@ -79,6 +83,7 @@ func (Check) Run(ctx *check.Context) ([]check.Finding, error) {
 			r.script(p)
 		}
 	}
+	r.atJobs()
 	return r.out, ctx.Err()
 }
 
@@ -88,6 +93,12 @@ type run struct {
 	out   []check.Finding
 	seen  map[string]int  // finding key -> index in out
 	files map[string]bool // canonical paths already read
+
+	// For at jobs (at.go).
+	uidHook  map[string]int
+	users    map[int]sysview.User // by uid; nil until loadUsers
+	usersErr bool                 // /etc/passwd could not be read
+	uidMin   int
 }
 
 // list returns the regular files (or links to them) directly in dir,

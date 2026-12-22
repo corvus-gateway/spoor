@@ -46,10 +46,29 @@ func literalPrefix(p string) string {
 }
 
 func canonical(root *sysview.Root, p string) string {
-	if c, err := root.Resolve(p); err == nil {
-		return c
+	p = path.Clean(p)
+	c, err := root.Resolve(p)
+	if err != nil {
+		return p
 	}
-	return path.Clean(p)
+	// A watched file that is a link into /dev, /proc or /sys (a history or
+	// key file linked to /dev/null) is watched where the link is: following
+	// it would put a watch on /dev and wake the checks at every write to a
+	// device.
+	if pseudo(c) && !pseudo(p) && p != "/" {
+		return path.Join(canonical(root, path.Dir(p)), path.Base(p))
+	}
+	return c
+}
+
+// pseudo reports whether p is in a file system of devices or kernel values.
+func pseudo(p string) bool {
+	for _, d := range []string{"/dev", "/proc", "/sys"} {
+		if p == d || strings.HasPrefix(p, d+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 // buildPlan expands the Watch patterns of the checks: "~/" over every home,

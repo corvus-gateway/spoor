@@ -52,9 +52,10 @@ type collector struct {
 	capped  bool
 	unread  []string // sources that could not be read
 	ldSeen  map[string]bool
-	sysPath []string        // directories systemd searches for bare program names
-	depth   map[string]int  // how many scripts deep a path was found (0: not through a script)
-	root    map[string]bool // names of uid 0 accounts, and "0"
+	sysPath []string         // directories systemd searches for bare program names
+	depth   map[string]int   // how many scripts deep a path was found (0: not through a script)
+	root    map[string]bool  // names of uid 0 accounts, and "0"
+	fake    map[string]owner // tests: pretended owners of paths
 }
 
 func newCollector(ctx *check.Context) *collector {
@@ -78,7 +79,7 @@ func (c *collector) isRoot(user string) bool { return c.root[strings.TrimSpace(u
 
 // collect runs every collector, then follows the shell scripts found.
 func (c *collector) collect() {
-	for _, step := range []func(){c.systemd, c.cron, c.initScripts, c.shells, c.linker, c.pam, c.sudo, c.rootDirs, c.rootPath, c.follow} {
+	for _, step := range []func(){c.systemd, c.cron, c.initScripts, c.shells, c.linker, c.pam, c.sudo, c.rootDirs, c.moreHooks, c.udev, c.dbus, c.kernel, c.atJobs, c.rootPath, c.follow} {
 		if c.ctx.Err() != nil {
 			return
 		}

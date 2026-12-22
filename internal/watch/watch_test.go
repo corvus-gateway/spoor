@@ -424,13 +424,15 @@ func TestPlan(t *testing.T) {
 		os.MkdirAll(filepath.Join(d, p), 0o755)
 	}
 	os.WriteFile(filepath.Join(d, "etc/passwd"), []byte("alice:x:1000:1000::/home/alice:/bin/sh\n"), 0o644)
-	os.Symlink("/etc/systemd", filepath.Join(d, "etc/sd")) // a link to a watched dir
+	os.Symlink("/etc/systemd", filepath.Join(d, "etc/sd"))          // a link to a watched dir
+	os.Symlink("/dev/null", filepath.Join(d, "root/.bash_history")) // a link to a device
 	root, err := sysview.NewRoot(d)
 	if err != nil {
 		t.Fatal(err)
 	}
 	c := &funcCheck{meta: check.Meta{ID: "u", Tier: check.TierFile, Watch: []string{
 		"/etc/systemd/system", "/etc/sd/system/*.wants", "~/.ssh/authorized_keys", "/etc/missing/dir/file",
+		"/root/.bash_history",
 	}}}
 	pl := buildPlan(root, []check.Check{c})
 	want := []string{"/etc", "/etc/systemd", "/etc/systemd/system", "/etc/systemd/system/multi-user.target.wants", "/home", "/home/alice", "/root"}
@@ -446,6 +448,8 @@ func TestPlan(t *testing.T) {
 		"/home/alice/.bashrc":                              false,
 		"/etc/missing":                                     true,
 		"/etc/hosts":                                       false,
+		"/root/.bash_history":                              true,
+		"/dev/null":                                        false,
 		"/etc/systemd/system/multi-user.target.wants/x.sv": true,
 	} {
 		if got := len(pl.match(p)) > 0; got != wantMatch {

@@ -1,8 +1,9 @@
 # writable-exec
 
 Looks for programs, scripts, libraries and configuration that **root runs or
-reads on its own** (services, cron jobs, boot scripts, shell start files, the
-dynamic linker, PAM, sudo rules) and that a **non-root user can change**.
+reads on its own** (services, cron and at jobs, boot scripts, shell start files,
+the dynamic linker, PAM, sudo rules, udev rules, D-Bus services, event hooks,
+the kernel's own helper programs) and that a **non-root user can change**.
 
 ATT&CK: [T1574.010](https://attack.mitre.org/techniques/T1574/010/) (Hijack
 Execution Flow: Services File Permissions Weakness),
@@ -40,7 +41,12 @@ finding lists every place that uses it):
 | systemd system units (the unit directories of the [systemd-units](../systemd-units/README.md) check; masked units skipped, the highest-priority file per unit name) | The unit file and every drop-in that applies (whoever changes them can set `User=root`), for **every** unit. For units that run as root (no `User=`, `User=` naming any uid 0 account, and not `DynamicUser=yes`): what every `Exec*=` line runs (see *Command lines* below; a relative script such as `node server.js` is resolved against `WorkingDirectory=`), `EnvironmentFile=` files, and what `Environment=` and those files point to: `LD_PRELOAD` libraries, `LD_LIBRARY_PATH` and `PATH` directories, `BASH_ENV`/`ENV` files. In units with `User=`, `Exec*=` lines with the `+` or `!` prefix run as root and count too. `ExecStart=` resets are honoured; bare program names are looked up where systemd looks. The unit directories themselves and their drop-in directories (`ssh.service.d/`, even when empty). |
 | cron | Root's jobs in `/etc/crontab`, `/etc/anacrontab`, `/etc/cron.d/*` (user field `root` or any other uid 0 account) and the own crontabs of root and every uid 0 account (`/var/spool/cron/crontabs/`, `/var/spool/cron/`, `/var/spool/cron/tabs/`): what every command runs (see *Command lines*); bare names are looked up in the crontab's `PATH`. In crontabs with root jobs, the `PATH` directories themselves, the `SHELL=` program and `BASH_ENV=`/`ENV=` files. The scripts in `/etc/cron.{hourly,daily,weekly,monthly}` and those directories. Crontab files themselves are not checked: cron refuses crontabs that are not root's or that others can write. |
 | Boot scripts | `/etc/init.d/*`, `/etc/rc.d/init.d/*`; `/etc/rc.local` and `/etc/rc.d/rc.local` when executable, and the programs their lines start. |
-| Event hooks | The directories and programs of systemd generators (run at boot and every `daemon-reload`), `system-shutdown/` and `system-sleep/`, `/etc/update-motd.d/` (run at every login by `pam_motd`), network hooks (`/etc/network/if-*.d/`, `/etc/NetworkManager/dispatcher.d/`, dhclient hooks); `/etc/logrotate.conf`, `/etc/logrotate.d/` and what their `prerotate`/`postrotate` scripts run; `/etc/apt/apt.conf(.d)` and what their `Pre-Invoke`/`Post-Invoke` commands run; `/etc/systemd/system.conf(.d)` and what `DefaultEnvironment=` points to. |
+| Event hooks | The directories and programs of systemd generators (run at boot and every `daemon-reload`), `system-shutdown/` and `system-sleep/`, `/etc/update-motd.d/` (run at every login by `pam_motd`), `/etc/systemd/system-sleep/`, network hooks (`/etc/network/if-*.d/`, NetworkManager `dispatcher.d/` and its `pre-up.d`, `pre-down.d`, `no-wait.d` in `/etc` and `/usr/lib`, networkd-dispatcher's state directories, dhclient's hook directories, `dhclient.d/` and hook files); `/etc/logrotate.conf`, `/etc/logrotate.d/` and what their `prerotate`/`postrotate` scripts run; `/etc/apt/apt.conf(.d)` and what their `Pre-Invoke`/`Post-Invoke` commands run; `/etc/systemd/system.conf(.d)` and what `DefaultEnvironment=` points to. |
+| Module, connection and package hooks | The settings files and directories of modprobe (`/etc/modprobe.d` and the others it reads) and what their `install`/`remove` commands run; `/etc/inetd.conf`, `/etc/xinetd.conf`, `/etc/xinetd.d/` and the `server` of every service that is not switched off and runs as root (xinetd: also without a `user` line); `/etc/dpkg/dpkg.cfg(.d)` and what `pre-invoke`/`post-invoke`/`status-logger` run. |
+| udev rules | The rule directories (`/etc/udev/rules.d`, `/run/udev/rules.d`, `/usr/local/lib/udev/rules.d`, `/usr/lib/udev/rules.d`), every rule file udev reads (a file replaced or masked by one of the same name in an earlier directory is left out), and the programs of `RUN`, `PROGRAM` and `IMPORT{program}` — also in rule files a package installed. A program named without a path is looked up in `/usr/lib/udev`, as udev does; `$env{NAME}` is filled in from the values rule files give the property. |
+| D-Bus system services | The service directories (`/usr/share/dbus-1/system-services` and the others, plus those a `<servicedir>` line adds), every `*.service` file in them, the program of `Exec=` when `User=` is root (or any uid 0 account) or missing, and the program of a `<servicehelper>` line. |
+| Programs the kernel starts | The program of `kernel.core_pattern` (after the `\|`), `kernel.modprobe`, `kernel.hotplug`, `kernel.poweroff_cmd`, of every `binfmt_misc` handler that is not switched off, and of `init=` and `systemd.run=`, as set in `/etc/sysctl.conf`, `sysctl.d`, `binfmt.d`, `/var/lib/binfmts`, GRUB's settings and the boot menu, and as the running kernel holds them. Also those files and directories themselves, `/etc/default/grub` and `/etc/default/grub.d/*.cfg` (read as shell by `grub-mkconfig`), the executable scripts of `/etc/grub.d`, `grub.cfg`, `/boot/loader/entries`. The settings are found by the [kernel-exec](../kernel-exec/README.md) check's reader. `rdinit=` is left out: it names a file inside the boot image. |
+| `at` jobs | The programs that queued `at`/`batch` jobs **of root** start (job files in `/var/spool/cron/atjobs`, `/var/spool/at`, `/var/spool/atjobs` that belong to uid 0), the directories of the `PATH` saved in the job, its `SHELL`, `BASH_ENV` and `ENV`. Relative names are looked up in the directory the job changes to. A job file belongs to whoever queued it by design, so the file itself is not checked, and jobs of other users are not root's. |
 | Root's `PATH` | The default `PATH` directories (`/usr/local/sbin` ... `/bin`), the `PATH` of `/etc/environment` and `ENV_SUPATH` of `/etc/login.defs`: a program put in one of them shadows the one root means. |
 | Shell start files | `/etc/profile`, `/etc/profile.d/` and its files, `/etc/bash.bashrc`, `/etc/bashrc`, `/etc/environment`, and `.bashrc`, `.profile`, `.bash_profile`, `.bash_login`, `.zshrc` in the home of every UID 0 account (and `/root`), also when they do not exist yet. |
 | Dynamic linker | `/etc/ld.so.preload` and every library it lists; `/etc/ld.so.conf`, the files it includes, `/etc/ld.so.conf.d/` and its files, and every library directory they list (a library dropped into a writable directory there is loaded by programs run as root). |
@@ -127,6 +133,16 @@ way, report it to the maintainers, but fix it either way).
 The fingerprint is who can change the file and through which component, so
 an accepted finding is reported again when that changes.
 
+### Running kernel values inside a container
+
+`kernel.core_pattern`, `kernel.modprobe` and the `binfmt_misc` handlers of
+the running kernel belong to the server, and the paths they hold are paths
+in the server's own file system. When spoor runs inside a container (or on
+a mounted disk with another machine's `/proc`), those values are not
+compared with the files it sees: a file of the same name in the container
+is another file. The settings *files* of the scanned system are always
+checked. This is the same rule as in [kernel-exec](../kernel-exec/README.md).
+
 ## Common false positives
 
 - An application deployed by a non-root user (`/srv/app` owned by `deploy`)
@@ -134,6 +150,9 @@ an accepted finding is reported again when that changes.
   gets into `deploy` (or the web app if it runs as `deploy`) gets root. Run
   the service as that user (`User=deploy`) or make the files root-owned.
 - Tools installed per user (`~/.nvm/.../node`) used by a root service.
+- A vendor's device or crash-report agent installed under `/opt` by a
+  non-root installer account and named by a udev rule, a D-Bus service
+  file or `kernel.core_pattern`: Review, for the same reason as above.
 - `/usr/local` made group-writable for a `staff` group on older Debian
   systems; only reported when the group has members.
 
@@ -148,6 +167,9 @@ unattended-upgrades/dnf-automatic), the check reports nothing.
 namei -l /path/to/file      # owner and mode of every component
 ls -ld /path/to/file
 systemctl cat app.service   # or: cat /etc/cron.d/job; sudo crontab -l -u root
+grep -rn -E 'RUN|PROGRAM|IMPORT' /etc/udev/rules.d /usr/lib/udev/rules.d   # udev
+cat /proc/sys/kernel/core_pattern /proc/sys/kernel/modprobe             # kernel helpers
+sudo atq; sudo at -c 3      # queued at jobs
 getfacl /path/to/dir        # extra ACL entries
 getent group web            # who is in a group
 ```

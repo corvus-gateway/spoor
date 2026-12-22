@@ -99,7 +99,7 @@ spoor는 서버를 직접 운영하지만 보안 전문가는 아닌 분들을 �
 ## 주요 기능
 
 **첫 점검**
-- 침입자가 머무르는 데 쓰는 곳을 살피는 32가지 검사, [MITRE ATT&CK](https://attack.mitre.org/matrices/enterprise/linux/) 기법에 대응([목록](#검사-목록))
+- 침입자가 머무르는 데 쓰는 곳을 살피는 36가지 검사, [MITRE ATT&CK](https://attack.mitre.org/matrices/enterprise/linux/) 기법에 대응([목록](#검사-목록))
 - 흔한 침입 경로 두 가지(열려 있는 Redis 서버와 Docker API)와 침입 뒤에 남는 것도 살핍니다: `/tmp`와 `/dev/shm`에 놓인 프로그램, `chattr +i`로 잠근 파일
 - 로그인 기록(`auth.log`, `secure`, 저널, wtmp, btmp)을 읽습니다: 비밀번호 추측 끝에 성공한 로그인, 인터넷 주소에서 비밀번호로 들어온 root, 비워지거나 지워진 기록
 - 눈에 덜 띄는 방법도 찾습니다: 어떤 일이 생길 때 root가 실행하는 명령(패키지 관리자, 로그인 메시지, 네트워크, 로그 순환 훅), PHP `auto_prepend_file` 설정, 포트를 열지 않고 네트워크 패킷을 직접 읽는 백도어(BPFDoor 방식의 패킷 소켓, eBPF)
@@ -303,6 +303,7 @@ sudo spoor uninstall          # 서비스, 설정, 기준값 삭제
 | [docker-abuse](../../checks/docker-abuse/README.md) | 네트워크에 열린 Docker API, 서버를 쥐고 있는 컨테이너(서버 디스크, Docker 소켓, privileged 모드)나 드로퍼·채굴 명령으로 시작된 컨테이너 | T1610, T1611, T1133 | 정보 – 의심 |
 | [event-hooks](../../checks/event-hooks/README.md) | 어떤 일이 생길 때 root가 실행하는 스크립트와 명령: 패키지 관리자 훅(APT, dpkg, dnf), 로그인 메시지 스크립트, 네트워크, 로그 순환, 모듈 로드, udev 규칙, D-Bus 시스템 서비스, 절전·종료 훅 | T1546, T1546.016, T1546.017, T1037 | 정보 – 의심 |
 | [file-attrs](../../checks/file-attrs/README.md) | 침입자가 흔적을 지키려는 곳에서 `chattr +i`/`+a`로 잠긴 파일, 없어지거나 바뀌거나 이름이 바뀐 `chattr`·`lsattr` | T1222.002, T1562.001 | 정보 – 의심 |
+| [git-hooks](../../checks/git-hooks/README.md) | 저장소와 각 계정의 git 설정에서 명령을 실행하는 git 훅과 설정(`core.pager`, `core.sshCommand`, `core.hooksPath`, 별칭, 필터) | T1546, T1059.004 | 확인 필요 – 의심 |
 | [hidden-proc](../../checks/hidden-proc/README.md) | 프로세스 목록에서 숨겨진 프로세스(실행 중인 시스템만) | T1014 | 의심 – 알려진 악성 |
 | [init-scripts](../../checks/init-scripts/README.md) | `rc.local`과 SysV init 스크립트 | T1037.004 | 정보 – 의심 |
 | [kernel-exec](../../checks/kernel-exec/README.md) | 커널이 root로 직접 실행하는 프로그램: 크래시 처리기(`core_pattern`), 모듈 로더, `binfmt_misc` 처리기, 커널 명령줄과 GRUB 설정의 `init=` | T1546, T1542, T1611 | 정보 – 의심 |
@@ -316,9 +317,12 @@ sudo spoor uninstall          # 서비스, 설정, 기준값 삭제
 | [pam](../../checks/pam/README.md) | PAM 모듈과 설정 | T1556.003 | 정보 – 의심 |
 | [pkg-tampered](../../checks/pkg-tampered/README.md) | 기록된 해시와 달라진 패키지 파일 | T1554 | 의심 – 알려진 악성 |
 | [pkg-unowned](../../checks/pkg-unowned/README.md) | 어떤 패키지도 설치하지 않은 시스템 경로의 프로그램 | T1036 | 정보 – 알려진 악성 |
+| [polkit](../../checks/polkit/README.md) | 모든 사용자·서비스 계정·관리자가 아닌 계정이 비밀번호 없이 root로 행동하게 하는 polkit 규칙, 옛 `.pkla` 파일, 규칙이 실행하는 프로그램 | T1548, T1098 | 정보 – 의심 |
 | [proc-location](../../checks/proc-location/README.md) | 임시·숨김 디렉터리에서 실행 중인 프로세스(실행 중인 시스템만) | T1036.005 | 확인 필요 – 의심 |
+| [python-autoexec](../../checks/python-autoexec/README.md) | 파이썬이 시작할 때마다 실행하는 코드: `.pth` 파일의 `import` 줄과 `sitecustomize`/`usercustomize` 모듈 | T1546.018 | 정보 – 의심 |
 | [redis-abuse](../../checks/redis-abuse/README.md) | Redis 서버가 파일을 쓰게 만든 흔적: cron 작업이나 SSH 키 자리에 놓인 데이터베이스 덤프, 그곳을 가리키는 설정, 이상한 모듈 | T1190, T1053.003, T1098.004 | 확인 필요 – 의심 |
 | [reverse-shell](../../checks/reverse-shell/README.md) | 입출력이 네트워크 연결에 묶인 셸과 스크립트 인터프리터(리버스 셸·바인드 셸), 연결을 셸로 넘기는 netcat·socat(실행 중인 시스템만) | T1059.004, T1071 | 확인 필요 – 의심 |
+| [shell-history](../../checks/shell-history/README.md) | `/dev/null`로 연결되거나 덮어쓴 셸 기록, 기록에 남은 침입자의 명령(리버스 셸, 로그 삭제, UID 0 계정 추가, 채굴기), 로그인할 수 없는 서비스 계정의 셸 기록 | T1070.003, T1059.004 | 확인 필요 – 의심 |
 | [shell-init](../../checks/shell-init/README.md) | 셸 시작 파일(`.bashrc`, `/etc/profile.d` 등) | T1546.004 | 정보 – 의심 |
 | [ssh-keys](../../checks/ssh-keys/README.md) | 모든 계정의 SSH `authorized_keys` | T1098.004 | 정보 – 의심 |
 | [sshd-config](../../checks/sshd-config/README.md) | SSH 서버 설정 | T1098.004 | 정보 – 의심 |
@@ -343,7 +347,7 @@ sudo spoor scan --sarif > spoor.sarif     # SARIF 2.1.0, 코드 스캐닝 대시
 종료 코드는 텍스트 출력과 같습니다. 필드 설명: [docs/output.md](../output.md)(영어).
 
 커널이 장악되었을 수 있다면 그 디스크(또는 스냅숏)를 다른 리눅스 컴퓨터에 읽기 전용으로
-마운트하고 거기서 점검하세요. 실행 중인 시스템이 필요한 검사는 건너뛰고 32개 중 25개가
+마운트하고 거기서 점검하세요. 실행 중인 시스템이 필요한 검사는 건너뛰고 36개 중 29개가
 실행됩니다.
 
 ```sh

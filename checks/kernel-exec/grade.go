@@ -284,6 +284,10 @@ func (r *run) file(s *setting, t string) verdict {
 
 // report turns a judged setting into a finding (or nothing).
 func (r *run) report(s *setting) {
+	if r.sink != nil {
+		r.sink(s)
+		return
+	}
 	if !s.live && len(s.argv) > 0 {
 		m := r.persist[s.k.id]
 		if m == nil {

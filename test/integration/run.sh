@@ -292,7 +292,17 @@ event-hooks|suspicious|/etc/udev/rules.d/10-backdoor.rules|udev rule handing a /
 event-hooks|suspicious|org.panix.persistence.service|D-Bus service starting a reverse shell script
 kernel-exec|suspicious|/etc/default/grub.d/99-panix.cfg|GRUB setting with init= naming a script
 kernel-exec|suspicious|/etc/sysctl.d/99-core.conf|sysctl file making a /tmp program the crash handler
-reverse-shell|suspicious|@revshell|bash wired to a TCP connection'
+reverse-shell|suspicious|@revshell|bash wired to a TCP connection
+polkit|suspicious|/etc/polkit-1/rules.d/99-panix.rules|polkit rule answering yes to everyone
+polkit|suspicious|99-panix.pkla|legacy polkit file answering yes to everyone
+git-hooks|suspicious|/srv/deploy/.git/hooks/pre-commit|git pre-commit hook with a reverse shell
+git-hooks|suspicious|/srv/deploy/.git/config|git core.pager with a reverse shell
+shell-history|suspicious|/root/.bash_history|shell history of root linked to /dev/null
+shell-history|suspicious|@svchist|commands typed as the web server account
+python-autoexec|suspicious|zz-sys-update.pth|Python path file that decodes and runs a payload
+python-autoexec|suspicious|/sitecustomize.py|Python sitecustomize module with a connect-back shell
+writable-exec|suspicious|/opt/dev/hook.sh|udev rule program in a chmod 777 directory
+writable-exec|review|/opt/crash/h|crash handler owned by a service account'
 
 sevnum() {
 	case "$1" in info) echo 0 ;; review) echo 1 ;; suspicious) echo 2 ;; malicious) echo 3 ;; *) echo -1 ;; esac
